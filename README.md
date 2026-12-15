@@ -1,32 +1,27 @@
 # Sistema de Gestión Administrativa y Logística
 
-Sistema web integral para la administración, adquisiciones y control logístico de proyectos en obra y almacén central Lima, respaldado por Supabase (PostgreSQL), Next.js 14 y FastAPI.
+Sistema web integral para la administración, adquisiciones y control logístico de proyectos en obra y almacén central Lima, desarrollado con Next.js 14 (App Router, TypeScript, Material UI v5) y respaldado por Supabase (PostgreSQL, Auth y Storage), desplegado en Vercel.
 
 ---
 
 ## Estructura del Proyecto
 
 ```text
-├── frontend/          # Aplicación web Next.js 14 (App Router, Material UI v5, TypeScript)
-│   ├── src/
-│   │   ├── app/       # Rutas y páginas de la aplicación
-│   │   ├── components/# Componentes modulares (layout, ordenes, reportes, activos, shared)
-│   │   ├── context/   # Contextos globales (AuthContext, ProjectContext)
-│   │   ├── lib/       # Utilidades Supabase, storage y adaptadores de API
-│   │   ├── screens/   # Vistas principales divididas por módulo funcional
-│   │   ├── services/  # Servicios de comunicación e integración con datos
-│   │   ├── theme/     # Sistema centralizado de estilos (styles.ts)
-│   │   ├── types/     # Definiciones de tipos TypeScript
-│   │   └── utils/     # Formateadores monetarios y numéricos
-│   └── package.json
-├── backend/           # API REST complementaria en Python (FastAPI, Pydantic v2)
-│   ├── config/        # Configuración y cliente Supabase
-│   ├── models/        # Esquemas de datos Pydantic
-│   ├── routes/        # Endpoints REST (materiales, ordenes, proveedores, mantenimientos)
-│   ├── services/      # Lógica de negocio y consultas Supabase
-│   ├── main.py        # Punto de entrada de la aplicación FastAPI
-│   └── requirements.txt
-└── .gitignore         # Configuración de exclusiones de Git
+├── src/
+│   ├── app/           # Rutas, páginas y Route Handlers API de Next.js (/api/ordenes)
+│   ├── components/    # Componentes modulares (layout, ordenes, reportes, activos, shared)
+│   ├── constants/     # Constantes compartidas
+│   ├── context/       # Contextos globales (AuthContext, ProjectContext)
+│   ├── lib/           # Cliente Supabase, helpers de Storage y generación de órdenes
+│   ├── screens/       # Vistas principales divididas por módulo funcional
+│   ├── services/      # Servicios de comunicación e integración con datos
+│   ├── theme/         # Sistema centralizado de estilos (styles.ts)
+│   ├── types/         # Definiciones de tipos TypeScript
+│   └── utils/         # Formateadores monetarios y numéricos
+├── .gitignore         # Configuración de exclusiones de Git
+├── next.config.js     # Configuración de Next.js
+├── package.json       # Dependencias y scripts
+└── tsconfig.json      # Configuración de TypeScript
 ```
 
 ---
@@ -55,17 +50,13 @@ Sistema web integral para la administración, adquisiciones y control logístico
 ## Requisitos Previos
 
 - **Node.js**: v18.x o superior
-- **Python**: v3.10 o superior
-- **Instancia de Supabase**: con las tablas y vistas correspondientes configuradas.
+- **Instancia de Supabase**: con las tablas, vistas y bucket de Storage configurados.
 
 ---
 
 ## Puesta en Marcha
 
-### 1. Frontend (Next.js)
-
 ```bash
-cd frontend
 npm install
 npm run dev
 ```
@@ -78,33 +69,8 @@ npm run build
 npm run start
 ```
 
-### 2. Backend (FastAPI)
-
-```bash
-cd backend
-python -m venv venv
-# En Windows:
-.\venv\Scripts\activate
-# En Linux/macOS:
-source venv/bin/activate
-
-pip install -r requirements.txt
-uvicorn main:app --reload --port 8000
-```
-
-La documentación interactiva de la API estará disponible en `http://localhost:8000/docs`.
-
 ---
 
 ## Variables de Entorno
 
-- **Frontend**: Copiar `.env.example` a `.env.local` en la carpeta `frontend/`:
-  ```env
-  NEXT_PUBLIC_SUPABASE_URL=https://tu-proyecto.supabase.co
-  NEXT_PUBLIC_SUPABASE_ANON_KEY=tu-anon-key-aqui
-  ```
-- **Backend**: Copiar `.env.example` a `.env` en la carpeta `backend/`:
-  ```env
-  SUPABASE_URL=https://tu-proyecto.supabase.co
-  SUPABASE_KEY=tu-anon-key-aqui
-  ```
+En producción (Vercel), las variables `NEXT_PUBLIC_SUPABASE_URL` y `NEXT_PUBLIC_SUPABASE_ANON_KEY` están configuradas en **Project Settings → Environment Variables**. Para desarrollo local, crea un archivo `.env.local` en la raíz con esas mismas variables.
