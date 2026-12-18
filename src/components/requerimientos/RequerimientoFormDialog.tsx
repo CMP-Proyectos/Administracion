@@ -27,6 +27,8 @@ import CloseIcon from '@mui/icons-material/Close';
 import {
   CatalogosRequerimiento,
   DetalleRequerimientoInput,
+  ESTADOS_REQUERIMIENTO,
+  EstadoRequerimiento,
   MONEDAS_REQUERIMIENTO,
   MonedaRequerimiento,
   Requerimiento,
@@ -87,7 +89,7 @@ export default function RequerimientoFormDialog({
   onSave,
 }: RequerimientoFormDialogProps) {
   const [moneda, setMoneda] = useState<MonedaRequerimiento>('Soles');
-  const [estadoAdmin, setEstadoAdmin] = useState<boolean>(false);
+  const [estadoRequerimiento, setEstadoRequerimiento] = useState<EstadoRequerimiento>('Borrador');
   const [observacion, setObservacion] = useState<string>('');
   const [items, setItems] = useState<ItemDraft[]>([createEmptyItem()]);
   const [formError, setFormError] = useState<string | null>(null);
@@ -98,7 +100,7 @@ export default function RequerimientoFormDialog({
 
     if (editingRq) {
       setMoneda(editingRq.Moneda || 'Soles');
-      setEstadoAdmin(Boolean(editingRq.Estado_Admin));
+      setEstadoRequerimiento(editingRq.Estado_Requerimiento || 'Borrador');
       setObservacion(editingRq.Observacion || '');
 
       const mappedItems: ItemDraft[] =
@@ -118,7 +120,7 @@ export default function RequerimientoFormDialog({
       setItems(mappedItems);
     } else {
       setMoneda('Soles');
-      setEstadoAdmin(false);
+      setEstadoRequerimiento('Borrador');
       setObservacion('');
       setItems([createEmptyItem()]);
     }
@@ -230,7 +232,7 @@ export default function RequerimientoFormDialog({
       ID_Proyecto: projectId,
       ID_Usuario: userId,
       Moneda: moneda,
-      Estado_Admin: estadoAdmin,
+      Estado_Requerimiento: estadoRequerimiento,
       Observacion: observacion.trim() || null,
       items: parsedItems,
     };
@@ -312,22 +314,33 @@ export default function RequerimientoFormDialog({
               <TextField
                 select
                 fullWidth
-                label="Estado del Administrador"
-                value={estadoAdmin ? 'aprobado' : 'borrador'}
-                onChange={(e) => setEstadoAdmin(e.target.value === 'aprobado')}
+                label="Estado del Requerimiento"
+                value={estadoRequerimiento}
+                onChange={(e) => setEstadoRequerimiento(e.target.value as EstadoRequerimiento)}
                 size="small"
                 required
                 sx={styles.components.input}
               >
-                <MenuItem value="borrador">Borrador (Editable)</MenuItem>
-                <MenuItem value="aprobado">Aprobado (Bloquea edición)</MenuItem>
+                {ESTADOS_REQUERIMIENTO.map((st) => (
+                  <MenuItem key={st} value={st}>
+                    {st}
+                  </MenuItem>
+                ))}
               </TextField>
             </Grid>
 
-            {estadoAdmin && (
+            {estadoRequerimiento === 'Aprobado' && (
               <Grid item xs={12}>
                 <Alert severity="warning">
-                  Al guardar como <b>Aprobado</b>, el administrador del proyecto ya no podrá editar ni eliminar este requerimiento y quedará habilitado para el Coordinador.
+                  Al guardar como <b>Aprobado</b>, el requerimiento quedará bloqueado para edición y disponible para que el Coordinador gestione su estado.
+                </Alert>
+              </Grid>
+            )}
+
+            {estadoRequerimiento === 'Rechazado' && (
+              <Grid item xs={12}>
+                <Alert severity="error">
+                  Al guardar como <b>Rechazado</b>, el requerimiento quedará bloqueado definitivamente y no podrá volver a editarse.
                 </Alert>
               </Grid>
             )}
@@ -403,7 +416,11 @@ export default function RequerimientoFormDialog({
                     />
                     <Stack direction="row" spacing={1.5} alignItems="center">
                       <Typography variant="body2" sx={{ fontWeight: 700, color: styles.palette.navy }}>
-                        Subtotal: {currencySymbol} {subtotal.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        Subtotal: {currencySymbol}{' '}
+                        {subtotal.toLocaleString('es-PE', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
                       </Typography>
                       {items.length > 1 && (
                         <IconButton
@@ -497,6 +514,7 @@ export default function RequerimientoFormDialog({
                               <Typography variant="caption" color="text.secondary">
                                 {option.Tipo === false ? 'Persona Natural' : 'Empresa'} · DNI/RUC:{' '}
                                 {option.RUC || 'Sin documento'}
+                                {option.Banco ? ` · ${option.Banco}` : ''}
                               </Typography>
                             </Box>
                           </li>

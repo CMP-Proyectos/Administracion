@@ -2,15 +2,22 @@ import { Proveedor } from './proveedor';
 
 export type MonedaRequerimiento = 'Soles' | 'Dólares';
 
-export type EstadoCoordinador = 'Enviado' | 'Tiene OP' | 'Pagado' | 'Rechazado';
+export type EstadoRequerimiento = 'Borrador' | 'Aprobado' | 'Rechazado';
+
+export type EstadoCoordinador = 'Enviado' | 'Tiene OP' | 'Pagado';
 
 export const MONEDAS_REQUERIMIENTO: MonedaRequerimiento[] = ['Soles', 'Dólares'];
+
+export const ESTADOS_REQUERIMIENTO: EstadoRequerimiento[] = [
+  'Borrador',
+  'Aprobado',
+  'Rechazado',
+];
 
 export const ESTADOS_COORDINADOR: EstadoCoordinador[] = [
   'Enviado',
   'Tiene OP',
   'Pagado',
-  'Rechazado',
 ];
 
 export interface CatalogoEspecialidad {
@@ -61,8 +68,7 @@ export interface Requerimiento {
   ID_Usuario: string;
   Fecha_Creacion: string;
   Moneda: MonedaRequerimiento;
-  // false = Borrador, true = Aprobado
-  Estado_Admin: boolean;
+  Estado_Requerimiento: EstadoRequerimiento;
   Estado_Coordinador: EstadoCoordinador;
   Observacion?: string | null;
   // Datos calculados / enriquecidos
@@ -86,7 +92,7 @@ export interface RequerimientoFormInput {
   ID_Proyecto: number;
   ID_Usuario: string;
   Moneda: MonedaRequerimiento;
-  Estado_Admin: boolean;
+  Estado_Requerimiento: EstadoRequerimiento;
   Observacion?: string | null;
   items: DetalleRequerimientoInput[];
 }

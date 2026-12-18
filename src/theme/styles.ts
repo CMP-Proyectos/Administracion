@@ -194,6 +194,7 @@ export const styles: any = {
     },
     mainContent: {
       flexGrow: 1,
+      minWidth: 0,
       padding: '32px',
       overflow: 'auto',
       display: 'flex',
@@ -2192,6 +2193,9 @@ styles.inline = {
         ...styles.layout.sidebar,
         width: 290,
         height: '100vh',
+        position: 'sticky',
+        top: 0,
+        alignSelf: 'flex-start',
         overflowY: 'auto',
         overflowX: 'hidden',
         display: 'flex',

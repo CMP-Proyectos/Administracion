@@ -6,11 +6,21 @@ interface ConfirmDialogProps {
   open: boolean;
   title: string;
   message: string;
+  confirmText?: string;
+  confirmVariant?: 'danger' | 'primary';
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export default function ConfirmDialog({ open, title, message, onConfirm, onCancel }: ConfirmDialogProps) {
+export default function ConfirmDialog({
+  open,
+  title,
+  message,
+  confirmText = 'Eliminar',
+  confirmVariant = 'danger',
+  onConfirm,
+  onCancel,
+}: ConfirmDialogProps) {
   return (
     <Dialog open={open} onClose={onCancel} PaperProps={{ sx: styles.inline.s112 }}>
       <DialogTitle sx={styles.inline.s113}>{title}</DialogTitle>
@@ -21,8 +31,11 @@ export default function ConfirmDialog({ open, title, message, onConfirm, onCance
         <Button onClick={onCancel} sx={styles.components.buttonSecondary}>
           Cancelar
         </Button>
-        <Button onClick={onConfirm} sx={styles.components.buttonDanger}>
-          Eliminar
+        <Button
+          onClick={onConfirm}
+          sx={confirmVariant === 'primary' ? styles.components.buttonPrimary : styles.components.buttonDanger}
+        >
+          {confirmText}
         </Button>
       </DialogActions>
     </Dialog>

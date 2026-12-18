@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import {
   CatalogosRequerimiento,
   EstadoCoordinador,
+  EstadoRequerimiento,
   Requerimiento,
   RequerimientoFormInput,
 } from '@/types/requerimiento';
@@ -81,7 +82,7 @@ export const requerimientoService = {
       throw new Error('El requerimiento debe tener al menos un ítem.');
     }
 
-    // Se inserta primero en borrador para permitir insertar ítems bajo RLS y evitar aprobar RQ sin ítems
+    // Se inserta primero en Borrador para permitir insertar ítems bajo RLS y evitar aprobar/rechazar RQ sin ítems
     const { data: createdRq, error: rqError } = await supabase
       .from('Requerimiento')
       .insert([
@@ -89,7 +90,7 @@ export const requerimientoService = {
           ID_Proyecto: input.ID_Proyecto,
           ID_Usuario: input.ID_Usuario,
           Moneda: input.Moneda,
-          Estado_Admin: false,
+          Estado_Requerimiento: 'Borrador',
           Estado_Coordinador: 'Enviado',
           Observacion: input.Observacion?.trim() || null,
         },
@@ -125,14 +126,14 @@ export const requerimientoService = {
       throw detError;
     }
 
-    // Si se eligió crearlo directamente como Aprobado, se aprueba luego de guardar los ítems
-    if (input.Estado_Admin) {
-      const { error: approveError } = await supabase
+    // Si se creó directamente como Aprobado o Rechazado, se actualiza el estado después de guardar los ítems
+    if (input.Estado_Requerimiento !== 'Borrador') {
+      const { error: statusError } = await supabase
         .from('Requerimiento')
-        .update({ Estado_Admin: true })
+        .update({ Estado_Requerimiento: input.Estado_Requerimiento })
         .eq('ID_Requerimiento', idRequerimiento);
 
-      if (approveError) throw approveError;
+      if (statusError) throw statusError;
     }
 
     return createdRq as Requerimiento;
@@ -143,7 +144,7 @@ export const requerimientoService = {
       throw new Error('El requerimiento debe tener al menos un ítem.');
     }
 
-    // Primero reemplaza los ítems mientras el requerimiento aún está en borrador
+    // Primero reemplaza los ítems mientras el requerimiento aún está en Borrador
     const { error: delError } = await supabase
       .from('Detalle_Requerimiento')
       .delete()
@@ -171,12 +172,12 @@ export const requerimientoService = {
 
     if (insError) throw insError;
 
-    // Finalmente actualiza cabecera (y aprueba si corresponde)
+    // Finalmente actualiza cabecera y estado del requerimiento
     const { error: updError } = await supabase
       .from('Requerimiento')
       .update({
         Moneda: input.Moneda,
-        Estado_Admin: input.Estado_Admin,
+        Estado_Requerimiento: input.Estado_Requerimiento,
         Observacion: input.Observacion?.trim() || null,
       })
       .eq('ID_Requerimiento', idRequerimiento);
@@ -184,10 +185,13 @@ export const requerimientoService = {
     if (updError) throw updError;
   },
 
-  approve: async (idRequerimiento: number): Promise<void> => {
+  updateEstadoRequerimiento: async (
+    idRequerimiento: number,
+    estado: EstadoRequerimiento
+  ): Promise<void> => {
     const { error } = await supabase
       .from('Requerimiento')
-      .update({ Estado_Admin: true })
+      .update({ Estado_Requerimiento: estado })
       .eq('ID_Requerimiento', idRequerimiento);
 
     if (error) throw error;

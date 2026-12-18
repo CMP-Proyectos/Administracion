@@ -33,6 +33,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
+import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
@@ -54,7 +55,9 @@ import {
   CatalogosRequerimiento,
   DetalleRequerimiento,
   ESTADOS_COORDINADOR,
+  ESTADOS_REQUERIMIENTO,
   EstadoCoordinador,
+  EstadoRequerimiento,
   Requerimiento,
   RequerimientoFormInput,
 } from '@/types/requerimiento';
@@ -90,16 +93,28 @@ const MONTH_NAMES_ES = [
   'diciembre',
 ];
 
+function getRequerimientoStatusColor(
+  status: EstadoRequerimiento
+): 'default' | 'success' | 'error' {
+  switch (status) {
+    case 'Aprobado':
+      return 'success';
+    case 'Rechazado':
+      return 'error';
+    case 'Borrador':
+    default:
+      return 'default';
+  }
+}
+
 function getCoordinatorStatusColor(
   status: EstadoCoordinador
-): 'default' | 'info' | 'warning' | 'success' | 'error' {
+): 'default' | 'info' | 'warning' | 'success' {
   switch (status) {
     case 'Pagado':
       return 'success';
     case 'Tiene OP':
       return 'info';
-    case 'Rechazado':
-      return 'error';
     case 'Enviado':
     default:
       return 'warning';
@@ -147,7 +162,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   // Filtros inspirados en el panel BI
   const [selectedNaturalezaId, setSelectedNaturalezaId] = useState<number | 'ALL'>('ALL');
   const [filterNumRq, setFilterNumRq] = useState<string>('ALL');
-  const [filterEstadoAdmin, setFilterEstadoAdmin] = useState<'ALL' | 'borrador' | 'aprobado'>('ALL');
+  const [filterEstadoReq, setFilterEstadoReq] = useState<'ALL' | EstadoRequerimiento>('ALL');
   const [filterEstadoCoord, setFilterEstadoCoord] = useState<string>('ALL');
   const [filterProveedor, setFilterProveedor] = useState<Proveedor | null>(null);
   const [filterRucDni, setFilterRucDni] = useState<string>('');
@@ -158,6 +173,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editingRq, setEditingRq] = useState<Requerimiento | null>(null);
   const [approvingRq, setApprovingRq] = useState<Requerimiento | null>(null);
+  const [rejectingRq, setRejectingRq] = useState<Requerimiento | null>(null);
   const [deletingRq, setDeletingRq] = useState<Requerimiento | null>(null);
 
   useEffect(() => {
@@ -182,7 +198,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
         severity: 'error',
         message:
           err?.message ||
-          'No se pudieron cargar los requerimientos. Verifica que los scripts SQL de Requerimientos y RLS estén ejecutados en Supabase.',
+          'No se pudieron cargar los requerimientos. Verifica que los scripts SQL de Requerimientos estén ejecutados en Supabase.',
       });
     } finally {
       setLoading(false);
@@ -214,14 +230,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     const flatRows: FlatItemRow[] = [];
 
     for (const rq of requerimientos) {
-      // Filtros de cabecera
       if (filterNumRq !== 'ALL' && String(rq.Numero_Requerimiento) !== filterNumRq) {
         continue;
       }
-      if (filterEstadoAdmin === 'borrador' && rq.Estado_Admin !== false) {
-        continue;
-      }
-      if (filterEstadoAdmin === 'aprobado' && rq.Estado_Admin !== true) {
+      if (filterEstadoReq !== 'ALL' && rq.Estado_Requerimiento !== filterEstadoReq) {
         continue;
       }
       if (filterEstadoCoord !== 'ALL' && rq.Estado_Coordinador !== filterEstadoCoord) {
@@ -229,9 +241,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       }
 
       const createdDate = rq.Fecha_Creacion ? new Date(rq.Fecha_Creacion) : null;
-      const isoDate = createdDate && !Number.isNaN(createdDate.getTime())
-        ? createdDate.toISOString().slice(0, 10)
-        : '';
+      const isoDate =
+        createdDate && !Number.isNaN(createdDate.getTime())
+          ? createdDate.toISOString().slice(0, 10)
+          : '';
 
       if (filterDateFrom && isoDate && isoDate < filterDateFrom) {
         continue;
@@ -240,7 +253,6 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
         continue;
       }
 
-      // Filtros de ítems (Naturaleza, Proveedor, RUC/DNI)
       const allItems = rq.Detalle_Requerimiento || [];
       const matchingItems = allItems.filter((it) => {
         if (selectedNaturalezaId !== 'ALL' && it.ID_Naturaleza !== selectedNaturalezaId) {
@@ -295,7 +307,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     requerimientos,
     selectedNaturalezaId,
     filterNumRq,
-    filterEstadoAdmin,
+    filterEstadoReq,
     filterEstadoCoord,
     filterProveedor,
     filterRucDni,
@@ -316,8 +328,15 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       }
     });
 
-    const aprobadosCount = filteredRequerimientos.filter((r) => r.Estado_Admin).length;
-    const borradoresCount = filteredRequerimientos.length - aprobadosCount;
+    const aprobadosCount = filteredRequerimientos.filter(
+      (r) => r.Estado_Requerimiento === 'Aprobado'
+    ).length;
+    const borradoresCount = filteredRequerimientos.filter(
+      (r) => r.Estado_Requerimiento === 'Borrador'
+    ).length;
+    const rechazadosCount = filteredRequerimientos.filter(
+      (r) => r.Estado_Requerimiento === 'Rechazado'
+    ).length;
 
     return {
       totalRqs: filteredRequerimientos.length,
@@ -325,13 +344,14 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       totalDolares,
       aprobadosCount,
       borradoresCount,
+      rechazadosCount,
     };
   }, [filteredRequerimientos, filteredFlatItems]);
 
   const handleClearFilters = () => {
     setSelectedNaturalezaId('ALL');
     setFilterNumRq('ALL');
-    setFilterEstadoAdmin('ALL');
+    setFilterEstadoReq('ALL');
     setFilterEstadoCoord('ALL');
     setFilterProveedor(null);
     setFilterRucDni('');
@@ -349,7 +369,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   };
 
   const handleOpenEdit = (rq: Requerimiento) => {
-    if (rq.Estado_Admin && !isGeneral) return;
+    if (rq.Estado_Requerimiento !== 'Borrador') return;
     setEditingRq(rq);
     setFormOpen(true);
   };
@@ -381,7 +401,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const handleConfirmApprove = async () => {
     if (!approvingRq?.ID_Requerimiento) return;
     try {
-      await requerimientoService.approve(approvingRq.ID_Requerimiento);
+      await requerimientoService.updateEstadoRequerimiento(
+        approvingRq.ID_Requerimiento,
+        'Aprobado'
+      );
       setAlertInfo({
         severity: 'success',
         message: `RQ-${approvingRq.Numero_Requerimiento} aprobado. Quedó bloqueado para edición y disponible para el Coordinador.`,
@@ -394,6 +417,28 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       });
     } finally {
       setApprovingRq(null);
+    }
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectingRq?.ID_Requerimiento) return;
+    try {
+      await requerimientoService.updateEstadoRequerimiento(
+        rejectingRq.ID_Requerimiento,
+        'Rechazado'
+      );
+      setAlertInfo({
+        severity: 'warning',
+        message: `RQ-${rejectingRq.Numero_Requerimiento} marcado como Rechazado. Quedó bloqueado definitivamente.`,
+      });
+      await fetchAllData();
+    } catch (err: any) {
+      setAlertInfo({
+        severity: 'error',
+        message: err?.message || 'No se pudo rechazar el requerimiento.',
+      });
+    } finally {
+      setRejectingRq(null);
     }
   };
 
@@ -420,7 +465,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     rq: Requerimiento,
     newStatus: EstadoCoordinador
   ) => {
-    if (!rq.ID_Requerimiento || !rq.Estado_Admin) return;
+    if (!rq.ID_Requerimiento || rq.Estado_Requerimiento !== 'Aprobado') return;
     try {
       await requerimientoService.updateEstadoCoordinador(rq.ID_Requerimiento, newStatus);
       setRequerimientos((prev) =>
@@ -454,9 +499,19 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const projectName = currentProject?.Nombre_Proyecto || `Proyecto ${projectId}`;
   const solicitanteDisplay = fullName || user?.email || 'Sin nombre en Detalle_Usuario';
 
+  const nowrapHeaderCell = {
+    ...styles.components.tableHeaderCell,
+    whiteSpace: 'nowrap',
+  };
+
+  const nowrapCell = {
+    ...styles.components.tableCell,
+    whiteSpace: 'nowrap',
+  };
+
   return (
     <PermissionGuard requiredRole="requerimientos" projectId={projectId}>
-      <Box>
+      <Box sx={{ minWidth: 0 }}>
         <Box sx={styles.inline.s361}>
           <Button
             startIcon={<ArrowBackIcon />}
@@ -570,7 +625,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           </Box>
         </Paper>
 
-        {/* Tarjetas KPI (N° de RQ, Total Soles, Total Dólares, Aprobados/Borradores) */}
+        {/* Tarjetas KPI */}
         <Grid container spacing={2.5} sx={{ mb: 2.5 }}>
           <Grid item xs={12} sm={6} md={3}>
             <StatsCard
@@ -601,8 +656,8 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           </Grid>
           <Grid item xs={12} sm={6} md={3}>
             <StatsCard
-              title="Aprobados / Borradores"
-              value={`${kpis.aprobadosCount} / ${kpis.borradoresCount}`}
+              title="Aprob. / Borr. / Rech."
+              value={`${kpis.aprobadosCount} / ${kpis.borradoresCount} / ${kpis.rechazadosCount}`}
               icon={<VerifiedIcon sx={{ color: '#EA580C' }} />}
             />
           </Grid>
@@ -646,13 +701,16 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                 select
                 fullWidth
                 size="small"
-                label="Estado Admin"
-                value={filterEstadoAdmin}
-                onChange={(e) => setFilterEstadoAdmin(e.target.value as any)}
+                label="Estado del Requerimiento"
+                value={filterEstadoReq}
+                onChange={(e) => setFilterEstadoReq(e.target.value as 'ALL' | EstadoRequerimiento)}
               >
                 <MenuItem value="ALL">Todos</MenuItem>
-                <MenuItem value="borrador">Borrador</MenuItem>
-                <MenuItem value="aprobado">Aprobado</MenuItem>
+                {ESTADOS_REQUERIMIENTO.map((st) => (
+                  <MenuItem key={st} value={st}>
+                    {st}
+                  </MenuItem>
+                ))}
               </TextField>
             </Grid>
 
@@ -777,23 +835,26 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
             <CircularProgress />
           </Box>
         ) : viewTab === 'requerimientos' ? (
-          <TableContainer component={Paper} sx={styles.components.tableContainer}>
-            <Table>
+          <TableContainer
+            component={Paper}
+            sx={{ ...styles.components.tableContainer, overflowX: 'auto' }}
+          >
+            <Table sx={{ minWidth: 1080 }}>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={styles.components.tableHeaderCell} width={48} />
-                  <TableCell sx={styles.components.tableHeaderCell}>N° RQ</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Fecha</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Solicitante</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Ítems</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Moneda</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell} align="right">
+                  <TableCell sx={nowrapHeaderCell} width={48} />
+                  <TableCell sx={nowrapHeaderCell}>N° RQ</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Fecha</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Solicitante</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Ítems</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Moneda</TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="right">
                     Total
                   </TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Estado Admin</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Estado Coordinador</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Observación</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell} align="right">
+                  <TableCell sx={nowrapHeaderCell}>Estado del Requerimiento</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Estado Coordinador</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Observación</TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="right">
                     Acciones
                   </TableCell>
                 </TableRow>
@@ -810,43 +871,40 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                   const dateFormatted = rq.Fecha_Creacion
                     ? new Date(rq.Fecha_Creacion).toLocaleDateString('es-PE')
                     : '-';
-                  const canEditThisRq = canManageRq && !rq.Estado_Admin;
+                  const isDraft = rq.Estado_Requerimiento === 'Borrador';
+                  const isApproved = rq.Estado_Requerimiento === 'Aprobado';
+                  const canEditThisRq = canManageRq && isDraft;
 
                   return (
                     <React.Fragment key={idRq}>
                       <TableRow hover>
-                        <TableCell sx={styles.components.tableCell}>
+                        <TableCell sx={nowrapCell}>
                           <IconButton size="small" onClick={() => toggleExpand(idRq)}>
                             {isOpen ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
                           </IconButton>
                         </TableCell>
-                        <TableCell sx={{ ...styles.components.tableCell, fontWeight: 700 }}>
+                        <TableCell sx={{ ...nowrapCell, fontWeight: 700 }}>
                           RQ-{rq.Numero_Requerimiento}
                         </TableCell>
-                        <TableCell sx={styles.components.tableCell}>{dateFormatted}</TableCell>
-                        <TableCell sx={styles.components.tableCell}>
-                          {rq.Solicitante || '-'}
-                        </TableCell>
-                        <TableCell sx={styles.components.tableCell}>
+                        <TableCell sx={nowrapCell}>{dateFormatted}</TableCell>
+                        <TableCell sx={nowrapCell}>{rq.Solicitante || '-'}</TableCell>
+                        <TableCell sx={nowrapCell}>
                           <Chip size="small" label={itemsList.length} variant="outlined" />
                         </TableCell>
-                        <TableCell sx={styles.components.tableCell}>{rq.Moneda}</TableCell>
-                        <TableCell
-                          sx={{ ...styles.components.tableCell, fontWeight: 700 }}
-                          align="right"
-                        >
+                        <TableCell sx={nowrapCell}>{rq.Moneda}</TableCell>
+                        <TableCell sx={{ ...nowrapCell, fontWeight: 700 }} align="right">
                           {formatMoney(rqTotal, rq.Moneda)}
                         </TableCell>
-                        <TableCell sx={styles.components.tableCell}>
+                        <TableCell sx={nowrapCell}>
                           <Chip
                             size="small"
-                            label={rq.Estado_Admin ? 'Aprobado' : 'Borrador'}
-                            color={rq.Estado_Admin ? 'success' : 'default'}
-                            variant={rq.Estado_Admin ? 'filled' : 'outlined'}
+                            label={rq.Estado_Requerimiento}
+                            color={getRequerimientoStatusColor(rq.Estado_Requerimiento)}
+                            variant={isDraft ? 'outlined' : 'filled'}
                           />
                         </TableCell>
-                        <TableCell sx={styles.components.tableCell}>
-                          {canManageCoordinatorStatus && rq.Estado_Admin ? (
+                        <TableCell sx={nowrapCell}>
+                          {canManageCoordinatorStatus && isApproved ? (
                             <TextField
                               select
                               size="small"
@@ -868,7 +926,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                           ) : (
                             <Tooltip
                               title={
-                                !rq.Estado_Admin && canManageCoordinatorStatus
+                                !isApproved && canManageCoordinatorStatus
                                   ? 'Solo se puede cambiar el estado cuando el RQ esté Aprobado'
                                   : ''
                               }
@@ -877,7 +935,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                 size="small"
                                 label={rq.Estado_Coordinador}
                                 color={getCoordinatorStatusColor(rq.Estado_Coordinador)}
-                                variant={rq.Estado_Admin ? 'filled' : 'outlined'}
+                                variant={isApproved ? 'filled' : 'outlined'}
                               />
                             </Tooltip>
                           )}
@@ -895,7 +953,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                             <span>{rq.Observacion || '—'}</span>
                           </Tooltip>
                         </TableCell>
-                        <TableCell sx={styles.components.tableCell} align="right">
+                        <TableCell sx={nowrapCell} align="right">
                           <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                             {canEditThisRq && (
                               <>
@@ -917,6 +975,15 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                     <CheckCircleOutlineIcon fontSize="small" />
                                   </IconButton>
                                 </Tooltip>
+                                <Tooltip title="Rechazar requerimiento">
+                                  <IconButton
+                                    size="small"
+                                    color="warning"
+                                    onClick={() => setRejectingRq(rq)}
+                                  >
+                                    <CancelOutlinedIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
                                 <Tooltip title="Eliminar borrador">
                                   <IconButton
                                     size="small"
@@ -930,14 +997,14 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                             )}
                             {!canEditThisRq && (
                               <Typography variant="caption" color="text.secondary">
-                                {rq.Estado_Admin ? 'Bloqueado' : 'Solo lectura'}
+                                {!isDraft ? 'Bloqueado' : 'Solo lectura'}
                               </Typography>
                             )}
                           </Stack>
                         </TableCell>
                       </TableRow>
 
-                      {/* Detalle desplegable de ítems del requerimiento */}
+                      {/* Detalle desplegable de ítems del requerimiento con scroll horizontal */}
                       <TableRow>
                         <TableCell colSpan={11} sx={{ py: 0, backgroundColor: '#F8FAFC' }}>
                           <Collapse in={isOpen} timeout="auto" unmountOnExit>
@@ -960,60 +1027,85 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                               >
                                 Detalle de Ítems — RQ-{rq.Numero_Requerimiento}
                               </Typography>
-                              <Table size="small">
-                                <TableHead>
-                                  <TableRow>
-                                    <TableCell sx={{ fontWeight: 700 }}>Item</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>Especialidad</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>Naturaleza</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>Descripción</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }} align="right">
-                                      Cant.
-                                    </TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>Und.</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }} align="right">
-                                      P. Unit.
-                                    </TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }} align="right">
-                                      Total
-                                    </TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>Proveedor</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>DNI / RUC</TableCell>
-                                    <TableCell sx={{ fontWeight: 700 }}>OP</TableCell>
-                                  </TableRow>
-                                </TableHead>
-                                <TableBody>
-                                  {itemsList.map((it, idx) => {
-                                    const itemTotal =
-                                      (Number(it.Cantidad) || 0) *
-                                      (Number(it.Precio_Unitario) || 0);
-                                    return (
-                                      <TableRow key={it.ID_DetalleRequerimiento || idx}>
-                                        <TableCell>{it.Numero_Item || idx + 1}</TableCell>
-                                        <TableCell>{it.Especialidad?.Nombre || '-'}</TableCell>
-                                        <TableCell>{it.Naturaleza?.Nombre || '-'}</TableCell>
-                                        <TableCell>{it.Descripcion}</TableCell>
-                                        <TableCell align="right">{it.Cantidad}</TableCell>
-                                        <TableCell>{it.Unidad?.Nombre || '-'}</TableCell>
-                                        <TableCell align="right">
-                                          {Number(it.Precio_Unitario).toLocaleString('es-PE', {
-                                            minimumFractionDigits: 2,
-                                            maximumFractionDigits: 2,
-                                          })}
-                                        </TableCell>
-                                        <TableCell align="right" sx={{ fontWeight: 600 }}>
-                                          {formatMoney(itemTotal, rq.Moneda)}
-                                        </TableCell>
-                                        <TableCell>
-                                          {it.Proveedor?.Nombre_Proveedor || '-'}
-                                        </TableCell>
-                                        <TableCell>{it.Proveedor?.RUC || '-'}</TableCell>
-                                        <TableCell>—</TableCell>
-                                      </TableRow>
-                                    );
-                                  })}
-                                </TableBody>
-                              </Table>
+                              <Box sx={{ overflowX: 'auto' }}>
+                                <Table size="small" sx={{ minWidth: 1200 }}>
+                                  <TableHead>
+                                    <TableRow>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Item</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Especialidad</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Naturaleza</TableCell>
+                                      <TableCell sx={{ fontWeight: 700 }}>Descripción</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }} align="right">
+                                        Cant.
+                                      </TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Und.</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }} align="right">
+                                        P. Unit.
+                                      </TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }} align="right">
+                                        Total
+                                      </TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Proveedor</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>DNI / RUC</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Banco</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Cuenta</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>OP</TableCell>
+                                    </TableRow>
+                                  </TableHead>
+                                  <TableBody>
+                                    {itemsList.map((it, idx) => {
+                                      const itemTotal =
+                                        (Number(it.Cantidad) || 0) *
+                                        (Number(it.Precio_Unitario) || 0);
+                                      return (
+                                        <TableRow key={it.ID_DetalleRequerimiento || idx}>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Numero_Item || idx + 1}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Especialidad?.Nombre || '-'}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Naturaleza?.Nombre || '-'}
+                                          </TableCell>
+                                          <TableCell>{it.Descripcion}</TableCell>
+                                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Cantidad}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Unidad?.Nombre || '-'}
+                                          </TableCell>
+                                          <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
+                                            {Number(it.Precio_Unitario).toLocaleString('es-PE', {
+                                              minimumFractionDigits: 2,
+                                              maximumFractionDigits: 2,
+                                            })}
+                                          </TableCell>
+                                          <TableCell
+                                            align="right"
+                                            sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
+                                          >
+                                            {formatMoney(itemTotal, rq.Moneda)}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Proveedor?.Nombre_Proveedor || '-'}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Proveedor?.RUC || '-'}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Proveedor?.Banco || '-'}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {it.Proveedor?.Cuenta || '-'}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>—</TableCell>
+                                        </TableRow>
+                                      );
+                                    })}
+                                  </TableBody>
+                                </Table>
+                              </Box>
                             </Box>
                           </Collapse>
                         </TableCell>
@@ -1033,34 +1125,39 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
             </Table>
           </TableContainer>
         ) : (
-          /* Vista plana de ítems (estilo tabla Power BI) */
-          <TableContainer component={Paper} sx={styles.components.tableContainer}>
-            <Table size="small">
+          /* Vista plana de ítems (estilo tabla Power BI) con scroll horizontal + Banco y Cuenta */
+          <TableContainer
+            component={Paper}
+            sx={{ ...styles.components.tableContainer, overflowX: 'auto' }}
+          >
+            <Table size="small" sx={{ minWidth: 1650 }}>
               <TableHead>
                 <TableRow>
-                  <TableCell sx={styles.components.tableHeaderCell}>N° REQ</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Estado Admin</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Estado Coord.</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>OP</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Especialidad</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Naturaleza</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Descripción</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell} align="right">
+                  <TableCell sx={nowrapHeaderCell}>N° REQ</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Estado del Requerimiento</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Estado Coord.</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>OP</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Especialidad</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Naturaleza</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Descripción</TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="right">
                     Cantidad
                   </TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Und.</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell} align="right">
+                  <TableCell sx={nowrapHeaderCell}>Und.</TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="right">
                     Precio Unit.
                   </TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell} align="right">
+                  <TableCell sx={nowrapHeaderCell} align="right">
                     Total
                   </TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Moneda</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Proveedor</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>DNI / RUC</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Solicitante</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Año</TableCell>
-                  <TableCell sx={styles.components.tableHeaderCell}>Mes</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Moneda</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Proveedor</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>DNI / RUC</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Banco</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Cuenta</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Solicitante</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Año</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Mes</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -1069,18 +1166,18 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     key={`${row.rq.ID_Requerimiento}-${row.item.ID_DetalleRequerimiento || index}`}
                     hover
                   >
-                    <TableCell sx={{ ...styles.components.tableCell, fontWeight: 700 }}>
+                    <TableCell sx={{ ...nowrapCell, fontWeight: 700 }}>
                       RQ-{row.rq.Numero_Requerimiento}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
+                    <TableCell sx={nowrapCell}>
                       <Chip
                         size="small"
-                        label={row.rq.Estado_Admin ? 'Aprobado' : 'Borrador'}
-                        color={row.rq.Estado_Admin ? 'success' : 'default'}
-                        variant={row.rq.Estado_Admin ? 'filled' : 'outlined'}
+                        label={row.rq.Estado_Requerimiento}
+                        color={getRequerimientoStatusColor(row.rq.Estado_Requerimiento)}
+                        variant={row.rq.Estado_Requerimiento === 'Borrador' ? 'outlined' : 'filled'}
                       />
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
+                    <TableCell sx={nowrapCell}>
                       <Chip
                         size="small"
                         label={row.rq.Estado_Coordinador}
@@ -1088,56 +1185,51 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                         variant="outlined"
                       />
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>—</TableCell>
-                    <TableCell sx={styles.components.tableCell}>
+                    <TableCell sx={nowrapCell}>—</TableCell>
+                    <TableCell sx={nowrapCell}>
                       {row.item.Especialidad?.Nombre || '-'}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
+                    <TableCell sx={nowrapCell}>
                       {row.item.Naturaleza?.Nombre || '-'}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>{row.item.Descripcion}</TableCell>
-                    <TableCell sx={styles.components.tableCell} align="right">
+                    <TableCell sx={{ ...styles.components.tableCell, minWidth: 220 }}>
+                      {row.item.Descripcion}
+                    </TableCell>
+                    <TableCell sx={nowrapCell} align="right">
                       {Number(row.item.Cantidad).toLocaleString('es-PE', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
-                      {row.item.Unidad?.Nombre || '-'}
-                    </TableCell>
-                    <TableCell sx={styles.components.tableCell} align="right">
+                    <TableCell sx={nowrapCell}>{row.item.Unidad?.Nombre || '-'}</TableCell>
+                    <TableCell sx={nowrapCell} align="right">
                       {Number(row.item.Precio_Unitario).toLocaleString('es-PE', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
                     </TableCell>
-                    <TableCell
-                      sx={{ ...styles.components.tableCell, fontWeight: 700 }}
-                      align="right"
-                    >
+                    <TableCell sx={{ ...nowrapCell, fontWeight: 700 }} align="right">
                       {row.total.toLocaleString('es-PE', {
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>{row.rq.Moneda}</TableCell>
-                    <TableCell sx={styles.components.tableCell}>
+                    <TableCell sx={nowrapCell}>{row.rq.Moneda}</TableCell>
+                    <TableCell sx={nowrapCell}>
                       {row.item.Proveedor?.Nombre_Proveedor || '-'}
                     </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
-                      {row.item.Proveedor?.RUC || '-'}
-                    </TableCell>
-                    <TableCell sx={styles.components.tableCell}>
-                      {row.rq.Solicitante || '-'}
-                    </TableCell>
-                    <TableCell sx={styles.components.tableCell}>{row.year}</TableCell>
-                    <TableCell sx={styles.components.tableCell}>{row.month}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.item.Proveedor?.RUC || '-'}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.item.Proveedor?.Banco || '-'}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.item.Proveedor?.Cuenta || '-'}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.rq.Solicitante || '-'}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.year}</TableCell>
+                    <TableCell sx={nowrapCell}>{row.month}</TableCell>
                   </TableRow>
                 ))}
 
                 {filteredFlatItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={17} align="center" sx={styles.inline.s118}>
+                    <TableCell colSpan={19} align="center" sx={styles.inline.s118}>
                       No hay ítems que coincidan con los filtros seleccionados.
                     </TableCell>
                   </TableRow>
@@ -1170,8 +1262,21 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           open={Boolean(approvingRq)}
           title={`Aprobar RQ-${approvingRq?.Numero_Requerimiento ?? ''}`}
           message="Una vez aprobado este requerimiento, el administrador del proyecto ya no podrá editarlo ni eliminarlo y quedará habilitado para que el Coordinador gestione su estado. ¿Deseas aprobarlo ahora?"
+          confirmText="Aprobar"
+          confirmVariant="primary"
           onConfirm={handleConfirmApprove}
           onCancel={() => setApprovingRq(null)}
+        />
+
+        {/* Confirmación de rechazo */}
+        <ConfirmDialog
+          open={Boolean(rejectingRq)}
+          title={`Rechazar RQ-${rejectingRq?.Numero_Requerimiento ?? ''}`}
+          message="Al marcar este requerimiento como Rechazado quedará bloqueado definitivamente y ya no podrá editarse ni enviarse al Coordinador. ¿Deseas rechazarlo?"
+          confirmText="Rechazar"
+          confirmVariant="danger"
+          onConfirm={handleConfirmReject}
+          onCancel={() => setRejectingRq(null)}
         />
 
         {/* Confirmación de eliminación */}
@@ -1179,6 +1284,8 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           open={Boolean(deletingRq)}
           title={`Eliminar RQ-${deletingRq?.Numero_Requerimiento ?? ''}`}
           message="¿Estás seguro de que deseas eliminar este borrador de requerimiento y todos sus ítems? Esta acción no se puede deshacer."
+          confirmText="Eliminar"
+          confirmVariant="danger"
           onConfirm={handleConfirmDelete}
           onCancel={() => setDeletingRq(null)}
         />
