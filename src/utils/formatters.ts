@@ -1,17 +1,11 @@
+import { formatCurrency, getCurrencySymbol as getMonedaSymbol } from '@/constants/monedas';
+
 export function getCurrencySymbol(moneda?: string | null): string {
-  if (!moneda) return 'S/';
-  const m = moneda.toUpperCase();
-  if (m.includes('DOLAR') || m.includes('DÓLAR') || m.includes('USD') || m === '$') return '$';
-  if (m.includes('EURO') || m.includes('EUR') || m === '€') return '€';
-  return 'S/';
+  return getMonedaSymbol(moneda);
 }
 
 export function formatMoney(amount: number | null | undefined, moneda?: string | null): string {
-  const val = Number(amount) || 0;
-  return `${getCurrencySymbol(moneda)} ${val.toLocaleString('es-PE', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  })}`;
+  return formatCurrency(amount, moneda);
 }
 
 export function formatNumberPE(value: number | null | undefined, fractionDigits?: number): string {
@@ -19,9 +13,15 @@ export function formatNumberPE(value: number | null | undefined, fractionDigits?
   if (typeof fractionDigits === 'number') {
     return val.toLocaleString('es-PE', {
       minimumFractionDigits: fractionDigits,
-      maximumFractionDigits: fractionDigits
+      maximumFractionDigits: fractionDigits,
     });
   }
   return val.toLocaleString('es-PE');
 }
 
+export function formatDatePE(iso?: string | null): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '-';
+  return d.toLocaleDateString('es-PE');
+}

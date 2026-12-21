@@ -53,6 +53,7 @@ export default function ProyectoDetalleScreen({ params }: PageProps) {
   const hasLima = hasRole('logistica_lima');
   const hasObra = hasRole('logistica_provincias');
   const hasReq = hasRole('requerimientos', projectId);
+  const hasOp = hasRole('coordinador_requerimiento', projectId);
   const hasAnyRole = hasAdmin || hasLima || hasObra || hasReq;
 
   const renderAreaAdministrativa = () => (
@@ -389,6 +390,26 @@ export default function ProyectoDetalleScreen({ params }: PageProps) {
             </Box>
             <ArrowForwardIcon sx={styles.inline.reqArrowIcon} />
           </Box>
+
+          {hasOp && (
+            <Box
+              onClick={() => router.push(`/proyectos/${projectId}/requerimientos/ordenes-pago`)}
+              sx={styles.inline.reqCardRow}
+            >
+              <Box sx={styles.inline.s4}>
+                <ReceiptLongIcon sx={styles.inline.reqIconAccent} />
+                <Box>
+                  <Typography variant="subtitle2" sx={styles.inline.s293}>
+                    Órdenes de Pago
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Generación de OP y archivo Excel desde requerimientos aprobados
+                  </Typography>
+                </Box>
+              </Box>
+              <ArrowForwardIcon sx={styles.inline.reqArrowIcon} />
+            </Box>
+          )}
         </Stack>
       </CardContent>
     </Card>

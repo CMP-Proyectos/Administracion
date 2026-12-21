@@ -3218,6 +3218,11 @@ styles.inline = {
     py: 0.6, px: 1, fontSize: '0.8rem', borderRadius: '6px',
     ...(isActive(`/proyectos/${activeProjectId}/requerimientos/generar`) ? { backgroundColor: '#004080', color: '#FF6600', fontWeight: 700 } : {})
   }),
+  fnOpNavItem: (isActive: any, activeProjectId: any): any => ({
+    ...styles.layout.navItem,
+    py: 0.6, px: 1, fontSize: '0.8rem', borderRadius: '6px',
+    ...(isActive(`/proyectos/${activeProjectId}/requerimientos/ordenes-pago`) ? { backgroundColor: '#004080', color: '#FF6600', fontWeight: 700 } : {})
+  }),
   reqIconBox: {
     width: 44,
     height: 44,

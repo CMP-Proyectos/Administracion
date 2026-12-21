@@ -1,12 +1,18 @@
 import { Proveedor } from './proveedor';
+import { MONEDAS, MonedaSistema } from '@/constants/monedas';
 
-export type MonedaRequerimiento = 'Soles' | 'Dólares';
+export type MonedaRequerimiento = MonedaSistema;
 
 export type EstadoRequerimiento = 'Borrador' | 'Aprobado' | 'Rechazado';
 
-export type EstadoCoordinador = 'Enviado' | 'Tiene OP' | 'Pagado';
+export type EstadoCoordinador =
+  | 'Pendiente'
+  | 'Coordinado'
+  | 'Enviado'
+  | 'Tiene OP'
+  | 'Pagado';
 
-export const MONEDAS_REQUERIMIENTO: MonedaRequerimiento[] = ['Soles', 'Dólares'];
+export const MONEDAS_REQUERIMIENTO: readonly MonedaRequerimiento[] = MONEDAS;
 
 export const ESTADOS_REQUERIMIENTO: EstadoRequerimiento[] = [
   'Borrador',
@@ -15,9 +21,17 @@ export const ESTADOS_REQUERIMIENTO: EstadoRequerimiento[] = [
 ];
 
 export const ESTADOS_COORDINADOR: EstadoCoordinador[] = [
+  'Pendiente',
+  'Coordinado',
   'Enviado',
   'Tiene OP',
   'Pagado',
+];
+
+// Estados permitidos exclusivamente en la pestaña Seguimiento de Ítems
+export const ESTADOS_SEGUIMIENTO_ITEMS: EstadoCoordinador[] = [
+  'Pendiente',
+  'Tiene OP',
 ];
 
 export interface CatalogoEspecialidad {
@@ -54,6 +68,12 @@ export interface DetalleRequerimiento {
   Descripcion: string;
   Cantidad: number;
   Precio_Unitario: number;
+  Estado_Coordinador: EstadoCoordinador;
+  Comentario_Coordinador?: string | null;
+  // Trazabilidad acumulada desde Órdenes de Pago activas (no canceladas)
+  OP_Ids?: number[];
+  Cantidad_OP_Acumulada?: number;
+  Supera_Metrado?: boolean;
   // Relaciones expandidas
   Especialidad?: CatalogoEspecialidad;
   Naturaleza?: CatalogoNaturaleza;
@@ -69,7 +89,6 @@ export interface Requerimiento {
   Fecha_Creacion: string;
   Moneda: MonedaRequerimiento;
   Estado_Requerimiento: EstadoRequerimiento;
-  Estado_Coordinador: EstadoCoordinador;
   Observacion?: string | null;
   // Datos calculados / enriquecidos
   Solicitante?: string;

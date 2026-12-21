@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Typography,
@@ -26,6 +26,10 @@ import {
   Tooltip,
   Autocomplete,
   Divider,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
@@ -34,6 +38,8 @@ import EditIcon from '@mui/icons-material/Edit';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import CheckCircleOutlineIcon from '@mui/icons-material/CheckCircleOutline';
 import CancelOutlinedIcon from '@mui/icons-material/CancelOutlined';
+import CommentOutlinedIcon from '@mui/icons-material/CommentOutlined';
+import ChatBubbleOutlineIcon from '@mui/icons-material/ChatBubbleOutline';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import FilterAltOffIcon from '@mui/icons-material/FilterAltOff';
@@ -41,6 +47,7 @@ import AssignmentIcon from '@mui/icons-material/Assignment';
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import VerifiedIcon from '@mui/icons-material/Verified';
+import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import { useRouter } from 'next/navigation';
 
 import PermissionGuard from '@/components/auth/PermissionGuard';
@@ -56,12 +63,15 @@ import {
   DetalleRequerimiento,
   ESTADOS_COORDINADOR,
   ESTADOS_REQUERIMIENTO,
+  ESTADOS_SEGUIMIENTO_ITEMS,
   EstadoCoordinador,
   EstadoRequerimiento,
   Requerimiento,
   RequerimientoFormInput,
 } from '@/types/requerimiento';
 import { Proveedor } from '@/types/proveedor';
+import { formatCurrency } from '@/constants/monedas';
+import { formatDatePE } from '@/utils/formatters';
 import { styles } from '@/theme/styles';
 
 interface PageProps {
@@ -74,24 +84,16 @@ interface FlatItemRow {
   rq: Requerimiento;
   item: DetalleRequerimiento;
   total: number;
-  year: string;
-  month: string;
+  dateFormatted: string;
 }
 
-const MONTH_NAMES_ES = [
-  'enero',
-  'febrero',
-  'marzo',
-  'abril',
-  'mayo',
-  'junio',
-  'julio',
-  'agosto',
-  'septiembre',
-  'octubre',
-  'noviembre',
-  'diciembre',
-];
+interface CommentDialogState {
+  open: boolean;
+  rqNumber: number;
+  item: DetalleRequerimiento | null;
+  targetStatus?: EstadoCoordinador;
+  requireComment: boolean;
+}
 
 function getRequerimientoStatusColor(
   status: EstadoRequerimiento
@@ -109,24 +111,20 @@ function getRequerimientoStatusColor(
 
 function getCoordinatorStatusColor(
   status: EstadoCoordinador
-): 'default' | 'info' | 'warning' | 'success' {
+): 'default' | 'info' | 'warning' | 'success' | 'secondary' {
   switch (status) {
     case 'Pagado':
       return 'success';
     case 'Tiene OP':
       return 'info';
+    case 'Coordinado':
+      return 'secondary';
     case 'Enviado':
+      return 'default';
+    case 'Pendiente':
     default:
       return 'warning';
   }
-}
-
-function formatMoney(amount: number, moneda: string): string {
-  const symbol = moneda === 'Dólares' ? 'US$' : 'S/';
-  return `${symbol} ${amount.toLocaleString('es-PE', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 export default function GenerarRequerimientoScreen({ params }: PageProps) {
@@ -137,8 +135,11 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
 
   const reqRole = getRequerimientoRole(projectId);
   const isGeneral = reqRole === 'administracion_general';
+  const isCoordinatorOnly = reqRole === 'coordinador_requerimiento';
   const canManageRq = isGeneral || reqRole === 'administracion_requerimiento';
-  const canManageCoordinatorStatus = isGeneral || reqRole === 'coordinador_requerimiento';
+  const canManageCoordinatorStatus = isGeneral || isCoordinatorOnly;
+  // El administrador del proyecto (administracion_requerimiento) no puede ver ni editar comentarios del coordinador
+  const canSeeCoordinatorComments = canManageCoordinatorStatus;
 
   // Datos principales
   const [requerimientos, setRequerimientos] = useState<Requerimiento[]>([]);
@@ -155,8 +156,11 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     message: string;
   } | null>(null);
 
-  // Navegación interna y expansión
-  const [viewTab, setViewTab] = useState<'requerimientos' | 'items'>('requerimientos');
+  // Pestaña inicial: el coordinador entra primero a Seguimiento de Ítems
+  const [viewTab, setViewTab] = useState<'requerimientos' | 'items'>(
+    isCoordinatorOnly ? 'items' : 'requerimientos'
+  );
+  const initializedTabRef = useRef<boolean>(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
 
   // Filtros inspirados en el panel BI
@@ -168,24 +172,46 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const [filterRucDni, setFilterRucDni] = useState<string>('');
   const [filterDateFrom, setFilterDateFrom] = useState<string>('');
   const [filterDateTo, setFilterDateTo] = useState<string>('');
+  const [filterOp, setFilterOp] = useState<string>('ALL');
 
-  // Modales
+  // Modales de cabecera
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editingRq, setEditingRq] = useState<Requerimiento | null>(null);
   const [approvingRq, setApprovingRq] = useState<Requerimiento | null>(null);
   const [rejectingRq, setRejectingRq] = useState<Requerimiento | null>(null);
   const [deletingRq, setDeletingRq] = useState<Requerimiento | null>(null);
 
+  // Modal de comentario del coordinador por ítem
+  const [commentDialog, setCommentDialog] = useState<CommentDialogState>({
+    open: false,
+    rqNumber: 0,
+    item: null,
+    requireComment: false,
+  });
+  const [commentDraft, setCommentDraft] = useState<string>('');
+  const [commentError, setCommentError] = useState<string | null>(null);
+  const [savingComment, setSavingComment] = useState<boolean>(false);
+
   useEffect(() => {
     selectProjectById(projectId);
   }, [projectId, selectProjectById]);
+
+  useEffect(() => {
+    if (!initializedTabRef.current && reqRole) {
+      setViewTab(reqRole === 'coordinador_requerimiento' ? 'items' : 'requerimientos');
+      initializedTabRef.current = true;
+    }
+  }, [reqRole]);
 
   const fetchAllData = useCallback(async () => {
     setLoading(true);
     setAlertInfo(null);
     try {
       const [rqList, catData, provList] = await Promise.all([
-        requerimientoService.getByProject(projectId),
+        requerimientoService.getByProject(projectId, {
+          onlyApproved: isCoordinatorOnly,
+          includeCoordinatorComments: canSeeCoordinatorComments,
+        }),
         requerimientoService.getCatalogos(),
         proveedorService.getAll(),
       ]);
@@ -203,13 +229,25 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     } finally {
       setLoading(false);
     }
-  }, [projectId]);
+  }, [projectId, isCoordinatorOnly, canSeeCoordinatorComments]);
 
   useEffect(() => {
     fetchAllData();
   }, [fetchAllData]);
 
-  // Naturalezas presentes en los requerimientos del proyecto (si no hay aún, muestra el catálogo completo)
+  // Si se cambia a Seguimiento de Ítems y había un estado no permitido en el filtro, restablecer a ALL
+  const handleTabChange = (_e: React.SyntheticEvent, nextTab: 'requerimientos' | 'items') => {
+    setViewTab(nextTab);
+    if (
+      nextTab === 'items' &&
+      filterEstadoCoord !== 'ALL' &&
+      !ESTADOS_SEGUIMIENTO_ITEMS.includes(filterEstadoCoord as EstadoCoordinador)
+    ) {
+      setFilterEstadoCoord('ALL');
+    }
+  };
+
+  // Naturalezas presentes en los requerimientos del proyecto
   const naturalezasFiltro = useMemo(() => {
     const usedIds = new Set<number>();
     requerimientos.forEach((rq) => {
@@ -222,21 +260,66 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     return catalogos.naturalezas.filter((n) => usedIds.has(n.ID_Naturaleza));
   }, [requerimientos, catalogos.naturalezas]);
 
-  // Aplicación de filtros sobre requerimientos y sus ítems
-  const { filteredRequerimientos, filteredFlatItems } = useMemo(() => {
+  // OPs disponibles en el proyecto para el filtro OP
+  const availableOpIds = useMemo(() => {
+    const set = new Set<number>();
+    requerimientos.forEach((rq) => {
+      (rq.Detalle_Requerimiento || []).forEach((it) => {
+        (it.OP_Ids || []).forEach((id) => set.add(id));
+      });
+    });
+    return Array.from(set).sort((a, b) => b - a);
+  }, [requerimientos]);
+
+  // Ítems que superaron su metrado solicitado al sumar todas las OPs activas (para alerta al administrador)
+  const overMetradoAlerts = useMemo(() => {
+    const alerts: Array<{
+      rqNumber: number;
+      itemNumber: number;
+      descripcion: string;
+      solicitado: number;
+      acumulado: number;
+      unidad: string;
+      opIds: number[];
+    }> = [];
+
+    requerimientos.forEach((rq) => {
+      (rq.Detalle_Requerimiento || []).forEach((it) => {
+        if (it.Supera_Metrado) {
+          alerts.push({
+            rqNumber: rq.Numero_Requerimiento,
+            itemNumber: it.Numero_Item,
+            descripcion: it.Descripcion,
+            solicitado: Number(it.Cantidad) || 0,
+            acumulado: Number(it.Cantidad_OP_Acumulada) || 0,
+            unidad: it.Unidad?.Nombre || '',
+            opIds: it.OP_Ids || [],
+          });
+        }
+      });
+    });
+
+    return alerts;
+  }, [requerimientos]);
+
+  // Aplicación de filtros sobre requerimientos e ítems
+  const { filteredRequerimientos, filteredAllFlatItems, seguimientoFlatItems } = useMemo(() => {
     const rucQuery = filterRucDni.trim().toLowerCase();
 
     const matchedRqs: Requerimiento[] = [];
-    const flatRows: FlatItemRow[] = [];
+    const allFlatRows: FlatItemRow[] = [];
+    const seguimientoRows: FlatItemRow[] = [];
 
     for (const rq of requerimientos) {
+      // Defensa adicional en cliente: el coordinador solo ve requerimientos Aprobados
+      if (isCoordinatorOnly && rq.Estado_Requerimiento !== 'Aprobado') {
+        continue;
+      }
+
       if (filterNumRq !== 'ALL' && String(rq.Numero_Requerimiento) !== filterNumRq) {
         continue;
       }
-      if (filterEstadoReq !== 'ALL' && rq.Estado_Requerimiento !== filterEstadoReq) {
-        continue;
-      }
-      if (filterEstadoCoord !== 'ALL' && rq.Estado_Coordinador !== filterEstadoCoord) {
+      if (!isCoordinatorOnly && filterEstadoReq !== 'ALL' && rq.Estado_Requerimiento !== filterEstadoReq) {
         continue;
       }
 
@@ -255,10 +338,20 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
 
       const allItems = rq.Detalle_Requerimiento || [];
       const matchingItems = allItems.filter((it) => {
+        const itemCoordStatus = it.Estado_Coordinador || 'Pendiente';
+        if (filterEstadoCoord !== 'ALL' && itemCoordStatus !== filterEstadoCoord) {
+          return false;
+        }
         if (selectedNaturalezaId !== 'ALL' && it.ID_Naturaleza !== selectedNaturalezaId) {
           return false;
         }
         if (filterProveedor?.ID_Proveedor && it.ID_Proveedor !== filterProveedor.ID_Proveedor) {
+          return false;
+        }
+        if (filterOp === 'NONE' && (it.OP_Ids || []).length > 0) {
+          return false;
+        }
+        if (filterOp !== 'ALL' && filterOp !== 'NONE' && !(it.OP_Ids || []).includes(Number(filterOp))) {
           return false;
         }
         if (rucQuery) {
@@ -272,61 +365,77 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       });
 
       const hasItemLevelFilter =
-        selectedNaturalezaId !== 'ALL' || Boolean(filterProveedor) || Boolean(rucQuery);
+        filterEstadoCoord !== 'ALL' ||
+        selectedNaturalezaId !== 'ALL' ||
+        filterOp !== 'ALL' ||
+        Boolean(filterProveedor) ||
+        Boolean(rucQuery);
 
       if (hasItemLevelFilter && matchingItems.length === 0) {
         continue;
       }
 
       const itemsToShow = hasItemLevelFilter ? matchingItems : allItems;
+      const dateFormatted = formatDatePE(rq.Fecha_Creacion);
+
       matchedRqs.push({
         ...rq,
         Detalle_Requerimiento: itemsToShow,
       });
 
-      const year =
-        createdDate && !Number.isNaN(createdDate.getTime())
-          ? String(createdDate.getFullYear())
-          : '-';
-      const month =
-        createdDate && !Number.isNaN(createdDate.getTime())
-          ? MONTH_NAMES_ES[createdDate.getMonth()] || '-'
-          : '-';
-
       itemsToShow.forEach((item) => {
         const total = (Number(item.Cantidad) || 0) * (Number(item.Precio_Unitario) || 0);
-        flatRows.push({ rq, item, total, year, month });
+        const row: FlatItemRow = { rq, item, total, dateFormatted };
+        allFlatRows.push(row);
+
+        // En Seguimiento de Ítems solo deben aparecer exclusivamente Pendiente y Tiene OP
+        if (ESTADOS_SEGUIMIENTO_ITEMS.includes(item.Estado_Coordinador || 'Pendiente')) {
+          seguimientoRows.push(row);
+        }
       });
     }
 
     return {
       filteredRequerimientos: matchedRqs,
-      filteredFlatItems: flatRows,
+      filteredAllFlatItems: allFlatRows,
+      seguimientoFlatItems: seguimientoRows,
     };
   }, [
     requerimientos,
+    isCoordinatorOnly,
     selectedNaturalezaId,
     filterNumRq,
     filterEstadoReq,
     filterEstadoCoord,
+    filterOp,
     filterProveedor,
     filterRucDni,
     filterDateFrom,
     filterDateTo,
   ]);
 
-  // KPIs calculados sobre la selección filtrada
+  // KPIs calculados según la pestaña activa
   const kpis = useMemo(() => {
+    const activeRows = viewTab === 'items' ? seguimientoFlatItems : filteredAllFlatItems;
+
     let totalSoles = 0;
     let totalDolares = 0;
+    let totalEuros = 0;
+    const uniqueRqIds = new Set<number>();
 
-    filteredFlatItems.forEach((row) => {
+    activeRows.forEach((row) => {
+      if (row.rq.ID_Requerimiento) uniqueRqIds.add(row.rq.ID_Requerimiento);
       if (row.rq.Moneda === 'Dólares') {
         totalDolares += row.total;
+      } else if (row.rq.Moneda === 'Euros') {
+        totalEuros += row.total;
       } else {
         totalSoles += row.total;
       }
     });
+
+    const totalRqs =
+      viewTab === 'items' ? uniqueRqIds.size : filteredRequerimientos.length;
 
     const aprobadosCount = filteredRequerimientos.filter(
       (r) => r.Estado_Requerimiento === 'Aprobado'
@@ -338,15 +447,25 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       (r) => r.Estado_Requerimiento === 'Rechazado'
     ).length;
 
+    const pendientesCount = seguimientoFlatItems.filter(
+      (r) => r.item.Estado_Coordinador === 'Pendiente'
+    ).length;
+    const tieneOpCount = seguimientoFlatItems.filter(
+      (r) => r.item.Estado_Coordinador === 'Tiene OP'
+    ).length;
+
     return {
-      totalRqs: filteredRequerimientos.length,
+      totalRqs,
       totalSoles,
       totalDolares,
+      totalEuros,
       aprobadosCount,
       borradoresCount,
       rechazadosCount,
+      pendientesCount,
+      tieneOpCount,
     };
-  }, [filteredRequerimientos, filteredFlatItems]);
+  }, [viewTab, seguimientoFlatItems, filteredAllFlatItems, filteredRequerimientos]);
 
   const handleClearFilters = () => {
     setSelectedNaturalezaId('ALL');
@@ -357,6 +476,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     setFilterRucDni('');
     setFilterDateFrom('');
     setFilterDateTo('');
+    setFilterOp('ALL');
   };
 
   const toggleExpand = (idRq: number) => {
@@ -461,29 +581,131 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     }
   };
 
-  const handleChangeCoordinatorStatus = async (
+  // Actualiza localmente el ítem modificado para reflejar el cambio sin recargar toda la página
+  const patchLocalItem = (
+    idDetalle: number,
+    updated: { Estado_Coordinador: EstadoCoordinador; Comentario_Coordinador: string | null }
+  ) => {
+    setRequerimientos((prev) =>
+      prev.map((rq) => ({
+        ...rq,
+        Detalle_Requerimiento: (rq.Detalle_Requerimiento || []).map((it) =>
+          it.ID_DetalleRequerimiento === idDetalle
+            ? {
+                ...it,
+                Estado_Coordinador: updated.Estado_Coordinador,
+                Comentario_Coordinador: updated.Comentario_Coordinador,
+              }
+            : it
+        ),
+      }))
+    );
+  };
+
+  const handleOpenCommentDialog = (
     rq: Requerimiento,
+    item: DetalleRequerimiento,
+    options?: { targetStatus?: EstadoCoordinador; requireComment?: boolean }
+  ) => {
+    setCommentError(null);
+    setCommentDraft(item.Comentario_Coordinador || '');
+    setCommentDialog({
+      open: true,
+      rqNumber: rq.Numero_Requerimiento,
+      item,
+      targetStatus: options?.targetStatus,
+      requireComment: Boolean(options?.requireComment),
+    });
+  };
+
+  const handleCloseCommentDialog = () => {
+    if (savingComment) return;
+    setCommentDialog({ open: false, rqNumber: 0, item: null, requireComment: false });
+    setCommentDraft('');
+    setCommentError(null);
+  };
+
+  const handleItemStatusChange = async (
+    rq: Requerimiento,
+    item: DetalleRequerimiento,
     newStatus: EstadoCoordinador
   ) => {
-    if (!rq.ID_Requerimiento || rq.Estado_Requerimiento !== 'Aprobado') return;
+    if (!item.ID_DetalleRequerimiento || rq.Estado_Requerimiento !== 'Aprobado') return;
+    if (newStatus === item.Estado_Coordinador) return;
+
+    // Regla: cambiar de Pendiente -> Coordinado obliga a tener un comentario
+    if (
+      item.Estado_Coordinador === 'Pendiente' &&
+      newStatus === 'Coordinado' &&
+      !(item.Comentario_Coordinador || '').trim()
+    ) {
+      handleOpenCommentDialog(rq, item, {
+        targetStatus: 'Coordinado',
+        requireComment: true,
+      });
+      return;
+    }
+
     try {
-      await requerimientoService.updateEstadoCoordinador(rq.ID_Requerimiento, newStatus);
-      setRequerimientos((prev) =>
-        prev.map((item) =>
-          item.ID_Requerimiento === rq.ID_Requerimiento
-            ? { ...item, Estado_Coordinador: newStatus }
-            : item
-        )
+      const updated = await requerimientoService.updateItemCoordinador(
+        item.ID_DetalleRequerimiento,
+        { Estado_Coordinador: newStatus }
       );
+      patchLocalItem(item.ID_DetalleRequerimiento, updated);
       setAlertInfo({
         severity: 'success',
-        message: `Estado de RQ-${rq.Numero_Requerimiento} actualizado a "${newStatus}".`,
+        message: `Ítem #${item.Numero_Item} de RQ-${rq.Numero_Requerimiento} actualizado a "${updated.Estado_Coordinador}".`,
       });
     } catch (err: any) {
       setAlertInfo({
         severity: 'error',
-        message: err?.message || 'No se pudo actualizar el estado del coordinador.',
+        message: err?.message || 'No se pudo actualizar el estado del ítem.',
       });
+    }
+  };
+
+  const handleSaveComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const targetItem = commentDialog.item;
+    if (!targetItem?.ID_DetalleRequerimiento) return;
+
+    const trimmed = commentDraft.trim();
+    if (commentDialog.requireComment && !trimmed) {
+      setCommentError('Debes escribir un comentario para cambiar el estado a Coordinado.');
+      return;
+    }
+
+    // Regla: si se agrega comentario y el ítem estaba en Pendiente, pasa automáticamente a Coordinado
+    const shouldAutoCoordinate =
+      targetItem.Estado_Coordinador === 'Pendiente' && trimmed.length > 0;
+    const nextStatus =
+      commentDialog.targetStatus ||
+      (shouldAutoCoordinate ? 'Coordinado' : targetItem.Estado_Coordinador);
+
+    setSavingComment(true);
+    setCommentError(null);
+    try {
+      const updated = await requerimientoService.updateItemCoordinador(
+        targetItem.ID_DetalleRequerimiento,
+        {
+          Estado_Coordinador: nextStatus,
+          Comentario_Coordinador: trimmed || null,
+        }
+      );
+      patchLocalItem(targetItem.ID_DetalleRequerimiento, updated);
+      setAlertInfo({
+        severity: 'success',
+        message:
+          updated.Estado_Coordinador === 'Coordinado' &&
+          targetItem.Estado_Coordinador === 'Pendiente'
+            ? `Comentario guardado. El ítem #${targetItem.Numero_Item} de RQ-${commentDialog.rqNumber} pasó automáticamente a "Coordinado".`
+            : `Comentario del ítem #${targetItem.Numero_Item} de RQ-${commentDialog.rqNumber} actualizado.`,
+      });
+      handleCloseCommentDialog();
+    } catch (err: any) {
+      setCommentError(err?.message || 'No se pudo guardar el comentario.');
+    } finally {
+      setSavingComment(false);
     }
   };
 
@@ -507,6 +729,95 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const nowrapCell = {
     ...styles.components.tableCell,
     whiteSpace: 'nowrap',
+  };
+
+  const coordStatusFilterOptions =
+    viewTab === 'items' ? ESTADOS_SEGUIMIENTO_ITEMS : ESTADOS_COORDINADOR;
+
+  const renderCoordinatorStatusCell = (rq: Requerimiento, item: DetalleRequerimiento) => {
+    const isApproved = rq.Estado_Requerimiento === 'Aprobado';
+    const currentStatus = item.Estado_Coordinador || 'Pendiente';
+
+    if (canManageCoordinatorStatus && isApproved) {
+      return (
+        <TextField
+          select
+          size="small"
+          value={currentStatus}
+          onChange={(e) =>
+            handleItemStatusChange(rq, item, e.target.value as EstadoCoordinador)
+          }
+          sx={{ minWidth: 135 }}
+        >
+          {ESTADOS_COORDINADOR.map((st) => (
+            <MenuItem key={st} value={st}>
+              {st}
+            </MenuItem>
+          ))}
+        </TextField>
+      );
+    }
+
+    return (
+      <Tooltip
+        title={
+          !isApproved && canManageCoordinatorStatus
+            ? 'Solo se puede cambiar el estado cuando el RQ esté Aprobado'
+            : ''
+        }
+      >
+        <Chip
+          size="small"
+          label={currentStatus}
+          color={getCoordinatorStatusColor(currentStatus)}
+          variant={isApproved ? 'filled' : 'outlined'}
+        />
+      </Tooltip>
+    );
+  };
+
+  const renderCoordinatorCommentCell = (rq: Requerimiento, item: DetalleRequerimiento) => {
+    const isApproved = rq.Estado_Requerimiento === 'Aprobado';
+    const hasComment = Boolean((item.Comentario_Coordinador || '').trim());
+
+    return (
+      <Stack direction="row" spacing={0.5} alignItems="center">
+        {hasComment && (
+          <Tooltip title={item.Comentario_Coordinador || ''}>
+            <Typography
+              variant="body2"
+              sx={{
+                maxWidth: 160,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {item.Comentario_Coordinador}
+            </Typography>
+          </Tooltip>
+        )}
+        {isApproved ? (
+          <Tooltip title={hasComment ? 'Editar comentario' : 'Agregar comentario'}>
+            <IconButton
+              size="small"
+              color={hasComment ? 'primary' : 'default'}
+              onClick={() => handleOpenCommentDialog(rq, item)}
+            >
+              {hasComment ? (
+                <CommentOutlinedIcon fontSize="small" />
+              ) : (
+                <ChatBubbleOutlineIcon fontSize="small" />
+              )}
+            </IconButton>
+          </Tooltip>
+        ) : (
+          <Typography variant="caption" color="text.secondary">
+            —
+          </Typography>
+        )}
+      </Stack>
+    );
   };
 
   return (
@@ -570,6 +881,35 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
         {canManageRq && !fullName && (
           <Alert severity="warning" sx={{ mb: 2.5 }}>
             Tu cuenta aún no tiene Nombre y Apellido en <b>Detalle_Usuario</b>. Registra tu perfil en esa tabla para que aparezca tu nombre completo como Solicitante.
+          </Alert>
+        )}
+
+        {/* Alerta visible para el administrador cuando algún ítem superó su metrado en Órdenes de Pago */}
+        {canManageRq && overMetradoAlerts.length > 0 && (
+          <Alert
+            severity="warning"
+            icon={<WarningAmberIcon />}
+            sx={{ mb: 2.5 }}
+          >
+            <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+              Alerta de metrado superado en Órdenes de Pago ({overMetradoAlerts.length}{' '}
+              {overMetradoAlerts.length === 1 ? 'ítem' : 'ítems'}):
+            </Typography>
+            <Stack spacing={0.25}>
+              {overMetradoAlerts.map((al, idx) => (
+                <Typography key={idx} variant="body2">
+                  • <b>RQ-{al.rqNumber} (Ítem #{al.itemNumber})</b> — {al.descripcion}: solicitado{' '}
+                  <b>
+                    {al.solicitado} {al.unidad}
+                  </b>
+                  , acumulado en OPs{' '}
+                  <b>
+                    {al.acumulado} {al.unidad}
+                  </b>{' '}
+                  ({al.opIds.map((id) => `OP-${id}`).join(', ')})
+                </Typography>
+              ))}
+            </Stack>
           </Alert>
         )}
 
@@ -637,29 +977,36 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           <Grid item xs={12} sm={6} md={3}>
             <StatsCard
               title="Total Soles"
-              value={`S/ ${kpis.totalSoles.toLocaleString('es-PE', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}`}
+              value={formatCurrency(kpis.totalSoles, 'Soles')}
               icon={<AccountBalanceWalletIcon sx={{ color: '#0284C7' }} />}
             />
           </Grid>
           <Grid item xs={12} sm={6} md={3}>
             <StatsCard
               title="Total Dólares"
-              value={`US$ ${kpis.totalDolares.toLocaleString('es-PE', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}`}
+              value={formatCurrency(kpis.totalDolares, 'Dólares')}
+              subtitle={
+                kpis.totalEuros > 0
+                  ? `Euros: ${formatCurrency(kpis.totalEuros, 'Euros')}`
+                  : undefined
+              }
               icon={<AttachMoneyIcon sx={{ color: '#16A34A' }} />}
             />
           </Grid>
           <Grid item xs={12} sm={6} md={3}>
-            <StatsCard
-              title="Aprob. / Borr. / Rech."
-              value={`${kpis.aprobadosCount} / ${kpis.borradoresCount} / ${kpis.rechazadosCount}`}
-              icon={<VerifiedIcon sx={{ color: '#EA580C' }} />}
-            />
+            {isCoordinatorOnly || viewTab === 'items' ? (
+              <StatsCard
+                title="Pendiente / Tiene OP"
+                value={`${kpis.pendientesCount} / ${kpis.tieneOpCount}`}
+                icon={<VerifiedIcon sx={{ color: '#EA580C' }} />}
+              />
+            ) : (
+              <StatsCard
+                title="Aprob. / Borr. / Rech."
+                value={`${kpis.aprobadosCount} / ${kpis.borradoresCount} / ${kpis.rechazadosCount}`}
+                icon={<VerifiedIcon sx={{ color: '#EA580C' }} />}
+              />
+            )}
           </Grid>
         </Grid>
 
@@ -696,23 +1043,27 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
               </TextField>
             </Grid>
 
-            <Grid item xs={6} sm={4} md={2}>
-              <TextField
-                select
-                fullWidth
-                size="small"
-                label="Estado del Requerimiento"
-                value={filterEstadoReq}
-                onChange={(e) => setFilterEstadoReq(e.target.value as 'ALL' | EstadoRequerimiento)}
-              >
-                <MenuItem value="ALL">Todos</MenuItem>
-                {ESTADOS_REQUERIMIENTO.map((st) => (
-                  <MenuItem key={st} value={st}>
-                    {st}
-                  </MenuItem>
-                ))}
-              </TextField>
-            </Grid>
+            {!isCoordinatorOnly && (
+              <Grid item xs={6} sm={4} md={2}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Estado del Requerimiento"
+                  value={filterEstadoReq}
+                  onChange={(e) =>
+                    setFilterEstadoReq(e.target.value as 'ALL' | EstadoRequerimiento)
+                  }
+                >
+                  <MenuItem value="ALL">Todos</MenuItem>
+                  {ESTADOS_REQUERIMIENTO.map((st) => (
+                    <MenuItem key={st} value={st}>
+                      {st}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+            )}
 
             <Grid item xs={6} sm={4} md={2}>
               <TextField
@@ -723,8 +1074,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                 value={filterEstadoCoord}
                 onChange={(e) => setFilterEstadoCoord(e.target.value)}
               >
-                <MenuItem value="ALL">Todos</MenuItem>
-                {ESTADOS_COORDINADOR.map((st) => (
+                <MenuItem value="ALL">
+                  {viewTab === 'items' ? 'Pendiente y Tiene OP' : 'Todos'}
+                </MenuItem>
+                {coordStatusFilterOptions.map((st) => (
                   <MenuItem key={st} value={st}>
                     {st}
                   </MenuItem>
@@ -732,7 +1085,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
               </TextField>
             </Grid>
 
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid item xs={12} sm={6} md={isCoordinatorOnly ? 4 : 3}>
               <Autocomplete
                 size="small"
                 options={proveedores}
@@ -757,7 +1110,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
               />
             </Grid>
 
-            <Grid item xs={12} sm={6} md={3}>
+            <Grid item xs={12} sm={6} md={isCoordinatorOnly ? 4 : 3}>
               <TextField
                 fullWidth
                 size="small"
@@ -794,12 +1147,21 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
 
             <Grid item xs={6} sm={4} md={2.5}>
               <TextField
+                select
                 fullWidth
                 size="small"
                 label="OP (Orden de Pago)"
-                value="Próximamente"
-                disabled
-              />
+                value={filterOp}
+                onChange={(e) => setFilterOp(e.target.value)}
+              >
+                <MenuItem value="ALL">Todas</MenuItem>
+                <MenuItem value="NONE">Sin OP</MenuItem>
+                {availableOpIds.map((opId) => (
+                  <MenuItem key={opId} value={String(opId)}>
+                    OP-{opId}
+                  </MenuItem>
+                ))}
+              </TextField>
             </Grid>
 
             <Grid item xs={6} sm={12} md={4.5} sx={{ display: 'flex', justifyContent: 'flex-end' }}>
@@ -816,17 +1178,36 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           </Grid>
         </Paper>
 
-        {/* Selector de vista: por Requerimiento vs tabla plana de Ítems (BI) */}
+        {/* Selector de pestañas (Coordinador ve Seguimiento de Ítems primero) */}
         <Box sx={{ borderBottom: 1, borderColor: 'divider', mb: 2 }}>
-          <Tabs value={viewTab} onChange={(_e, val) => setViewTab(val)}>
-            <Tab
-              label={`Por Requerimiento (${filteredRequerimientos.length})`}
-              value="requerimientos"
-            />
-            <Tab
-              label={`Seguimiento de Ítems (${filteredFlatItems.length})`}
-              value="items"
-            />
+          <Tabs value={viewTab} onChange={handleTabChange}>
+            {isCoordinatorOnly ? (
+              [
+                <Tab
+                  key="items"
+                  label={`Seguimiento de Ítems (${seguimientoFlatItems.length})`}
+                  value="items"
+                />,
+                <Tab
+                  key="requerimientos"
+                  label={`Por Requerimiento (${filteredRequerimientos.length})`}
+                  value="requerimientos"
+                />,
+              ]
+            ) : (
+              [
+                <Tab
+                  key="requerimientos"
+                  label={`Por Requerimiento (${filteredRequerimientos.length})`}
+                  value="requerimientos"
+                />,
+                <Tab
+                  key="items"
+                  label={`Seguimiento de Ítems (${seguimientoFlatItems.length})`}
+                  value="items"
+                />,
+              ]
+            )}
           </Tabs>
         </Box>
 
@@ -839,7 +1220,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
             component={Paper}
             sx={{ ...styles.components.tableContainer, overflowX: 'auto' }}
           >
-            <Table sx={{ minWidth: 1080 }}>
+            <Table sx={{ minWidth: 960 }}>
               <TableHead>
                 <TableRow>
                   <TableCell sx={nowrapHeaderCell} width={48} />
@@ -852,7 +1233,6 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     Total
                   </TableCell>
                   <TableCell sx={nowrapHeaderCell}>Estado del Requerimiento</TableCell>
-                  <TableCell sx={nowrapHeaderCell}>Estado Coordinador</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Observación</TableCell>
                   <TableCell sx={nowrapHeaderCell} align="right">
                     Acciones
@@ -868,11 +1248,8 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     (sum, it) => sum + (Number(it.Cantidad) || 0) * (Number(it.Precio_Unitario) || 0),
                     0
                   );
-                  const dateFormatted = rq.Fecha_Creacion
-                    ? new Date(rq.Fecha_Creacion).toLocaleDateString('es-PE')
-                    : '-';
+                  const dateFormatted = formatDatePE(rq.Fecha_Creacion);
                   const isDraft = rq.Estado_Requerimiento === 'Borrador';
-                  const isApproved = rq.Estado_Requerimiento === 'Aprobado';
                   const canEditThisRq = canManageRq && isDraft;
 
                   return (
@@ -893,7 +1270,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                         </TableCell>
                         <TableCell sx={nowrapCell}>{rq.Moneda}</TableCell>
                         <TableCell sx={{ ...nowrapCell, fontWeight: 700 }} align="right">
-                          {formatMoney(rqTotal, rq.Moneda)}
+                          {formatCurrency(rqTotal, rq.Moneda)}
                         </TableCell>
                         <TableCell sx={nowrapCell}>
                           <Chip
@@ -903,47 +1280,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                             variant={isDraft ? 'outlined' : 'filled'}
                           />
                         </TableCell>
-                        <TableCell sx={nowrapCell}>
-                          {canManageCoordinatorStatus && isApproved ? (
-                            <TextField
-                              select
-                              size="small"
-                              value={rq.Estado_Coordinador}
-                              onChange={(e) =>
-                                handleChangeCoordinatorStatus(
-                                  rq,
-                                  e.target.value as EstadoCoordinador
-                                )
-                              }
-                              sx={{ minWidth: 135 }}
-                            >
-                              {ESTADOS_COORDINADOR.map((st) => (
-                                <MenuItem key={st} value={st}>
-                                  {st}
-                                </MenuItem>
-                              ))}
-                            </TextField>
-                          ) : (
-                            <Tooltip
-                              title={
-                                !isApproved && canManageCoordinatorStatus
-                                  ? 'Solo se puede cambiar el estado cuando el RQ esté Aprobado'
-                                  : ''
-                              }
-                            >
-                              <Chip
-                                size="small"
-                                label={rq.Estado_Coordinador}
-                                color={getCoordinatorStatusColor(rq.Estado_Coordinador)}
-                                variant={isApproved ? 'filled' : 'outlined'}
-                              />
-                            </Tooltip>
-                          )}
-                        </TableCell>
                         <TableCell
                           sx={{
                             ...styles.components.tableCell,
-                            maxWidth: 220,
+                            maxWidth: 240,
                             whiteSpace: 'nowrap',
                             overflow: 'hidden',
                             textOverflow: 'ellipsis',
@@ -1004,9 +1344,9 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                         </TableCell>
                       </TableRow>
 
-                      {/* Detalle desplegable de ítems del requerimiento con scroll horizontal */}
+                      {/* Detalle desplegable de ítems del requerimiento (incluye Estado Coordinador y Comentario si aplica) */}
                       <TableRow>
-                        <TableCell colSpan={11} sx={{ py: 0, backgroundColor: '#F8FAFC' }}>
+                        <TableCell colSpan={10} sx={{ py: 0, backgroundColor: '#F8FAFC' }}>
                           <Collapse in={isOpen} timeout="auto" unmountOnExit>
                             <Box sx={{ p: 2 }}>
                               {rq.Observacion && (
@@ -1028,10 +1368,14 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                 Detalle de Ítems — RQ-{rq.Numero_Requerimiento}
                               </Typography>
                               <Box sx={{ overflowX: 'auto' }}>
-                                <Table size="small" sx={{ minWidth: 1200 }}>
+                                <Table size="small" sx={{ minWidth: canSeeCoordinatorComments ? 1480 : 1320 }}>
                                   <TableHead>
                                     <TableRow>
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Item</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Estado Coordinador</TableCell>
+                                      {canSeeCoordinatorComments && (
+                                        <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Comentario</TableCell>
+                                      )}
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Especialidad</TableCell>
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Naturaleza</TableCell>
                                       <TableCell sx={{ fontWeight: 700 }}>Descripción</TableCell>
@@ -1063,14 +1407,36 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                             {it.Numero_Item || idx + 1}
                                           </TableCell>
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {renderCoordinatorStatusCell(rq, it)}
+                                          </TableCell>
+                                          {canSeeCoordinatorComments && (
+                                            <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                              {renderCoordinatorCommentCell(rq, it)}
+                                            </TableCell>
+                                          )}
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {it.Especialidad?.Nombre || '-'}
                                           </TableCell>
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {it.Naturaleza?.Nombre || '-'}
                                           </TableCell>
-                                          <TableCell>{it.Descripcion}</TableCell>
+                                          <TableCell sx={{ minWidth: 200 }}>{it.Descripcion}</TableCell>
                                           <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                                            {it.Cantidad}
+                                            <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
+                                              <span>{it.Cantidad}</span>
+                                              {it.Supera_Metrado && (
+                                                <Tooltip
+                                                  title={`Metrado superado en OPs: acumulado ${it.Cantidad_OP_Acumulada} vs solicitado ${it.Cantidad}`}
+                                                >
+                                                  <Chip
+                                                    size="small"
+                                                    color="warning"
+                                                    icon={<WarningAmberIcon />}
+                                                    label={`OP: ${it.Cantidad_OP_Acumulada}`}
+                                                  />
+                                                </Tooltip>
+                                              )}
+                                            </Stack>
                                           </TableCell>
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {it.Unidad?.Nombre || '-'}
@@ -1085,7 +1451,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                             align="right"
                                             sx={{ fontWeight: 600, whiteSpace: 'nowrap' }}
                                           >
-                                            {formatMoney(itemTotal, rq.Moneda)}
+                                            {formatCurrency(itemTotal, rq.Moneda)}
                                           </TableCell>
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {it.Proveedor?.Nombre_Proveedor || '-'}
@@ -1099,7 +1465,11 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {it.Proveedor?.Cuenta || '-'}
                                           </TableCell>
-                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>—</TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {(it.OP_Ids || []).length > 0
+                                              ? (it.OP_Ids || []).map((id) => `OP-${id}`).join(', ')
+                                              : '—'}
+                                          </TableCell>
                                         </TableRow>
                                       );
                                     })}
@@ -1116,7 +1486,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
 
                 {filteredRequerimientos.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={11} align="center" sx={styles.inline.s118}>
+                    <TableCell colSpan={10} align="center" sx={styles.inline.s118}>
                       No hay requerimientos registrados que coincidan con los filtros actuales.
                     </TableCell>
                   </TableRow>
@@ -1125,17 +1495,21 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
             </Table>
           </TableContainer>
         ) : (
-          /* Vista plana de ítems (estilo tabla Power BI) con scroll horizontal + Banco y Cuenta */
+          /* Vista Seguimiento de Ítems: exclusivamente Pendiente y Tiene OP, con Fecha al inicio */
           <TableContainer
             component={Paper}
             sx={{ ...styles.components.tableContainer, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: 1650 }}>
+            <Table size="small" sx={{ minWidth: canSeeCoordinatorComments ? 1820 : 1650 }}>
               <TableHead>
                 <TableRow>
+                  <TableCell sx={nowrapHeaderCell}>Fecha</TableCell>
                   <TableCell sx={nowrapHeaderCell}>N° REQ</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Estado del Requerimiento</TableCell>
-                  <TableCell sx={nowrapHeaderCell}>Estado Coord.</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Estado Coordinador</TableCell>
+                  {canSeeCoordinatorComments && (
+                    <TableCell sx={nowrapHeaderCell}>Comentario</TableCell>
+                  )}
                   <TableCell sx={nowrapHeaderCell}>OP</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Especialidad</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Naturaleza</TableCell>
@@ -1156,16 +1530,15 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                   <TableCell sx={nowrapHeaderCell}>Banco</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Cuenta</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Solicitante</TableCell>
-                  <TableCell sx={nowrapHeaderCell}>Año</TableCell>
-                  <TableCell sx={nowrapHeaderCell}>Mes</TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
-                {filteredFlatItems.map((row, index) => (
+                {seguimientoFlatItems.map((row, index) => (
                   <TableRow
                     key={`${row.rq.ID_Requerimiento}-${row.item.ID_DetalleRequerimiento || index}`}
                     hover
                   >
+                    <TableCell sx={nowrapCell}>{row.dateFormatted}</TableCell>
                     <TableCell sx={{ ...nowrapCell, fontWeight: 700 }}>
                       RQ-{row.rq.Numero_Requerimiento}
                     </TableCell>
@@ -1178,14 +1551,18 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                       />
                     </TableCell>
                     <TableCell sx={nowrapCell}>
-                      <Chip
-                        size="small"
-                        label={row.rq.Estado_Coordinador}
-                        color={getCoordinatorStatusColor(row.rq.Estado_Coordinador)}
-                        variant="outlined"
-                      />
+                      {renderCoordinatorStatusCell(row.rq, row.item)}
                     </TableCell>
-                    <TableCell sx={nowrapCell}>—</TableCell>
+                    {canSeeCoordinatorComments && (
+                      <TableCell sx={nowrapCell}>
+                        {renderCoordinatorCommentCell(row.rq, row.item)}
+                      </TableCell>
+                    )}
+                    <TableCell sx={nowrapCell}>
+                      {(row.item.OP_Ids || []).length > 0
+                        ? (row.item.OP_Ids || []).map((id) => `OP-${id}`).join(', ')
+                        : '—'}
+                    </TableCell>
                     <TableCell sx={nowrapCell}>
                       {row.item.Especialidad?.Nombre || '-'}
                     </TableCell>
@@ -1196,10 +1573,26 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                       {row.item.Descripcion}
                     </TableCell>
                     <TableCell sx={nowrapCell} align="right">
-                      {Number(row.item.Cantidad).toLocaleString('es-PE', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
+                      <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
+                        <span>
+                          {Number(row.item.Cantidad).toLocaleString('es-PE', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          })}
+                        </span>
+                        {row.item.Supera_Metrado && (
+                          <Tooltip
+                            title={`Metrado superado en OPs: acumulado ${row.item.Cantidad_OP_Acumulada} vs solicitado ${row.item.Cantidad}`}
+                          >
+                            <Chip
+                              size="small"
+                              color="warning"
+                              icon={<WarningAmberIcon />}
+                              label={`OP: ${row.item.Cantidad_OP_Acumulada}`}
+                            />
+                          </Tooltip>
+                        )}
+                      </Stack>
                     </TableCell>
                     <TableCell sx={nowrapCell}>{row.item.Unidad?.Nombre || '-'}</TableCell>
                     <TableCell sx={nowrapCell} align="right">
@@ -1222,15 +1615,17 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     <TableCell sx={nowrapCell}>{row.item.Proveedor?.Banco || '-'}</TableCell>
                     <TableCell sx={nowrapCell}>{row.item.Proveedor?.Cuenta || '-'}</TableCell>
                     <TableCell sx={nowrapCell}>{row.rq.Solicitante || '-'}</TableCell>
-                    <TableCell sx={nowrapCell}>{row.year}</TableCell>
-                    <TableCell sx={nowrapCell}>{row.month}</TableCell>
                   </TableRow>
                 ))}
 
-                {filteredFlatItems.length === 0 && (
+                {seguimientoFlatItems.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={19} align="center" sx={styles.inline.s118}>
-                      No hay ítems que coincidan con los filtros seleccionados.
+                    <TableCell
+                      colSpan={canSeeCoordinatorComments ? 19 : 18}
+                      align="center"
+                      sx={styles.inline.s118}
+                    >
+                      No hay ítems en estado Pendiente o Tiene OP que coincidan con los filtros seleccionados.
                     </TableCell>
                   </TableRow>
                 )}
@@ -1257,11 +1652,73 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           onSave={handleSaveRq}
         />
 
+        {/* Modal de comentario del Coordinador por ítem */}
+        <Dialog
+          open={commentDialog.open}
+          onClose={handleCloseCommentDialog}
+          maxWidth="sm"
+          fullWidth
+        >
+          <form onSubmit={handleSaveComment}>
+            <DialogTitle sx={{ fontWeight: 700, color: styles.palette.navy }}>
+              {commentDialog.requireComment
+                ? `Comentario obligatorio — RQ-${commentDialog.rqNumber} (Ítem #${commentDialog.item?.Numero_Item ?? ''})`
+                : `Comentario del Coordinador — RQ-${commentDialog.rqNumber} (Ítem #${commentDialog.item?.Numero_Item ?? ''})`}
+            </DialogTitle>
+            <DialogContent>
+              {commentError && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                  {commentError}
+                </Alert>
+              )}
+
+              {commentDialog.item?.Estado_Coordinador === 'Pendiente' && (
+                <Alert severity="info" sx={{ mb: 2 }}>
+                  Al guardar un comentario sobre un ítem en estado <b>Pendiente</b>, pasará automáticamente a estado <b>Coordinado</b>.
+                </Alert>
+              )}
+
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                Ítem: <b>{commentDialog.item?.Descripcion || ''}</b>
+              </Typography>
+
+              <TextField
+                autoFocus
+                fullWidth
+                multiline
+                minRows={3}
+                label="Comentario del Coordinador"
+                placeholder="Escribe el detalle o nota de coordinación..."
+                value={commentDraft}
+                onChange={(e) => setCommentDraft(e.target.value)}
+                required={commentDialog.requireComment}
+                sx={styles.components.input}
+              />
+            </DialogContent>
+            <DialogActions sx={{ px: 3, pb: 2 }}>
+              <Button
+                onClick={handleCloseCommentDialog}
+                disabled={savingComment}
+                sx={styles.components.buttonSecondary}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingComment}
+                sx={styles.components.buttonPrimary}
+              >
+                {savingComment ? 'Guardando...' : 'Guardar Comentario'}
+              </Button>
+            </DialogActions>
+          </form>
+        </Dialog>
+
         {/* Confirmación de aprobación */}
         <ConfirmDialog
           open={Boolean(approvingRq)}
           title={`Aprobar RQ-${approvingRq?.Numero_Requerimiento ?? ''}`}
-          message="Una vez aprobado este requerimiento, el administrador del proyecto ya no podrá editarlo ni eliminarlo y quedará habilitado para que el Coordinador gestione su estado. ¿Deseas aprobarlo ahora?"
+          message="Una vez aprobado este requerimiento, el administrador del proyecto ya no podrá editarlo ni eliminarlo y quedará habilitado para que el Coordinador gestione sus ítems. ¿Deseas aprobarlo ahora?"
           confirmText="Aprobar"
           confirmVariant="primary"
           onConfirm={handleConfirmApprove}

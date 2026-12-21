@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Box, Typography, Divider, Collapse, IconButton, Tooltip
+  Box, Typography, Collapse, IconButton, Tooltip
 } from '@mui/material';
 import DashboardIcon from '@mui/icons-material/Dashboard';
 import BusinessIcon from '@mui/icons-material/Business';
@@ -21,14 +21,11 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import FactCheckIcon from '@mui/icons-material/FactCheck';
 import DescriptionIcon from '@mui/icons-material/Description';
 import CommuteIcon from '@mui/icons-material/Commute';
-import WarehouseIcon from '@mui/icons-material/Warehouse';
 import AssessmentIcon from '@mui/icons-material/Assessment';
 import MoveToInboxIcon from '@mui/icons-material/MoveToInbox';
 import OutboxIcon from '@mui/icons-material/Outbox';
 import PrecisionManufacturingIcon from '@mui/icons-material/PrecisionManufacturing';
-import AssignmentIcon from '@mui/icons-material/Assignment';
 import NoteAddIcon from '@mui/icons-material/NoteAdd';
-import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 
 import { styles } from '@/theme/styles';
 import { useAuth } from '@/context/AuthContext';
@@ -347,6 +344,14 @@ export default function Sidebar() {
                         <Typography sx={styles.inline.s77}>Generar Requerimiento</Typography>
                       </Box>
                     </Link>
+                    {hasRole('coordinador_requerimiento', activeProjectId) && (
+                      <Link href={`/proyectos/${activeProjectId}/requerimientos/ordenes-pago`} style={styles.inline.s49}>
+                        <Box sx={styles.inline.fnOpNavItem(isActive, activeProjectId)}>
+                          <ReceiptLongIcon sx={styles.inline.s74} />
+                          <Typography sx={styles.inline.s77}>Órdenes de Pago</Typography>
+                        </Box>
+                      </Link>
+                    )}
                   </Box>
                 </Collapse>
               </Box>

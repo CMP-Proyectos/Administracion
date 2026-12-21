@@ -1,0 +1,267 @@
+import { NextResponse } from 'next/server';
+import { getRequestSupabaseClient } from '@/lib/supabase';
+import {
+  prepararDatosOrdenPago,
+  buildDetalleOrdenPagoPayload,
+  generarYSubirExcelOrdenPago,
+  eliminarArchivosOrdenPago,
+  sincronizarEstadosItemsRequerimiento,
+} from '@/lib/ordenes-pago/ordenPagoHelpers';
+import { EstadoOrdenPago, OrdenPagoItemInput, PrioridadOrdenPago } from '@/types/orden_pago';
+import { normalizeMoneda } from '@/constants/monedas';
+
+function extractBearerToken(request: Request): string {
+  const authHeader = request.headers.get('Authorization') || '';
+  return authHeader.replace(/^Bearer\s+/i, '').trim();
+}
+
+export async function PUT(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const idOrdenPago = Number(params.id);
+    if (!idOrdenPago) {
+      return NextResponse.json({ error: 'ID de Orden de Pago inválido.' }, { status: 400 });
+    }
+
+    if (!extractBearerToken(request)) {
+      return NextResponse.json({ error: 'Token de autorización no proporcionado.' }, { status: 401 });
+    }
+
+    const supabase = getRequestSupabaseClient(request);
+    const { data: existingOp, error: fetchErr } = await supabase
+      .from('Orden_Pago')
+      .select('*, Detalle_OrdenPago(ID_DetalleRequerimiento)')
+      .eq('ID_OrdenPago', idOrdenPago)
+      .single();
+
+    if (fetchErr || !existingOp) {
+      return NextResponse.json({ error: 'Orden de Pago no encontrada.' }, { status: 404 });
+    }
+
+    const previousItemIds: number[] = (existingOp.Detalle_OrdenPago || [])
+      .map((d: any) => Number(d.ID_DetalleRequerimiento))
+      .filter((id: number) => id > 0);
+
+    const body = await request.json();
+    const projectId = Number(body.ID_Proyecto || existingOp.ID_Proyecto);
+    const rawItems: OrdenPagoItemInput[] = Array.isArray(body.items) ? body.items : [];
+    const moneda = normalizeMoneda(body.Moneda || existingOp.Moneda);
+    const prioridad: PrioridadOrdenPago = body.Prioridad || existingOp.Prioridad || 'Programable';
+    const estado: EstadoOrdenPago = body.Estado || existingOp.Estado || 'Por Pagar';
+    const observacion = typeof body.Observacion === 'string' ? body.Observacion.trim() : null;
+
+    const prepared = await prepararDatosOrdenPago(
+      supabase,
+      projectId,
+      existingOp.ID_Coordinador,
+      moneda,
+      rawItems,
+      idOrdenPago
+    );
+
+    const { data: updatedOrden, error: updateError } = await supabase
+      .from('Orden_Pago')
+      .update({
+        Moneda: prepared.moneda,
+        Prioridad: prioridad,
+        Estado: estado,
+        Importe: prepared.importe,
+        Especialidad: prepared.especialidad,
+        Naturaleza: prepared.naturaleza,
+        Req_Obra: prepared.reqObra,
+        Solicitante: prepared.solicitante,
+        Observacion: observacion || null,
+      })
+      .eq('ID_OrdenPago', idOrdenPago)
+      .select()
+      .single();
+
+    if (updateError) {
+      throw new Error('Error actualizando la Orden de Pago: ' + updateError.message);
+    }
+
+    const { error: delDetErr } = await supabase
+      .from('Detalle_OrdenPago')
+      .delete()
+      .eq('ID_OrdenPago', idOrdenPago);
+
+    if (delDetErr) {
+      throw new Error('Error limpiando ítems anteriores de la OP: ' + delDetErr.message);
+    }
+
+    const detallePayload = buildDetalleOrdenPagoPayload(idOrdenPago, prepared.items);
+    const { error: insDetErr } = await supabase
+      .from('Detalle_OrdenPago')
+      .insert(detallePayload);
+
+    if (insDetErr) {
+      throw new Error('Error guardando los nuevos ítems de la OP: ' + insDetErr.message);
+    }
+
+    const affectedItemIds = [
+      ...previousItemIds,
+      ...prepared.items.map((it) => it.ID_DetalleRequerimiento),
+    ];
+    await sincronizarEstadosItemsRequerimiento(supabase, affectedItemIds);
+
+    await eliminarArchivosOrdenPago(supabase, idOrdenPago);
+    const fileUrl = await generarYSubirExcelOrdenPago(
+      supabase,
+      idOrdenPago,
+      {
+        Fecha_Solicitud: updatedOrden.Fecha_Solicitud,
+        Moneda: prepared.moneda,
+        Prioridad: prioridad,
+        Estado: estado,
+        Observacion: observacion,
+      },
+      prepared
+    );
+
+    return NextResponse.json({
+      success: true,
+      orden: updatedOrden,
+      fileUrl,
+      metradoAlerts: prepared.metradoAlerts,
+    });
+  } catch (error: any) {
+    console.error('Error en PUT /api/ordenes-pago/[id]:', error);
+    return NextResponse.json({ error: error.message || 'Error actualizando la OP' }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const idOrdenPago = Number(params.id);
+    if (!idOrdenPago) {
+      return NextResponse.json({ error: 'ID de Orden de Pago inválido.' }, { status: 400 });
+    }
+
+    if (!extractBearerToken(request)) {
+      return NextResponse.json({ error: 'Token de autorización no proporcionado.' }, { status: 401 });
+    }
+
+    const supabase = getRequestSupabaseClient(request);
+    const body = await request.json();
+    const nextEstado = body.Estado as EstadoOrdenPago;
+
+    if (!['Por Pagar', 'Pagada', 'Cancelada'].includes(nextEstado)) {
+      return NextResponse.json({ error: 'Estado de Orden de Pago inválido.' }, { status: 400 });
+    }
+
+    const { data: existingOp, error: fetchErr } = await supabase
+      .from('Orden_Pago')
+      .select('*, Detalle_OrdenPago(ID_DetalleRequerimiento, Cantidad)')
+      .eq('ID_OrdenPago', idOrdenPago)
+      .single();
+
+    if (fetchErr || !existingOp) {
+      return NextResponse.json({ error: 'Orden de Pago no encontrada.' }, { status: 404 });
+    }
+
+    const { data: updatedOp, error: updErr } = await supabase
+      .from('Orden_Pago')
+      .update({ Estado: nextEstado })
+      .eq('ID_OrdenPago', idOrdenPago)
+      .select()
+      .single();
+
+    if (updErr) {
+      throw new Error('Error actualizando el estado de la OP: ' + updErr.message);
+    }
+
+    const rawItems: OrdenPagoItemInput[] = (existingOp.Detalle_OrdenPago || []).map((d: any) => ({
+      ID_DetalleRequerimiento: Number(d.ID_DetalleRequerimiento),
+      Cantidad: Number(d.Cantidad),
+    }));
+
+    await sincronizarEstadosItemsRequerimiento(
+      supabase,
+      rawItems.map((it) => it.ID_DetalleRequerimiento)
+    );
+
+    // Regenera el Excel para que refleje el nuevo Estado en la celda K6 y el código del encabezado
+    const prepared = await prepararDatosOrdenPago(
+      supabase,
+      Number(existingOp.ID_Proyecto),
+      existingOp.ID_Coordinador,
+      normalizeMoneda(existingOp.Moneda),
+      rawItems,
+      idOrdenPago
+    );
+
+    await eliminarArchivosOrdenPago(supabase, idOrdenPago);
+    const fileUrl = await generarYSubirExcelOrdenPago(
+      supabase,
+      idOrdenPago,
+      {
+        Fecha_Solicitud: updatedOp.Fecha_Solicitud,
+        Moneda: prepared.moneda,
+        Prioridad: updatedOp.Prioridad as PrioridadOrdenPago,
+        Estado: nextEstado,
+        Observacion: updatedOp.Observacion,
+      },
+      prepared
+    );
+
+    return NextResponse.json({
+      success: true,
+      orden: updatedOp,
+      fileUrl,
+    });
+  } catch (error: any) {
+    console.error('Error en PATCH /api/ordenes-pago/[id]:', error);
+    return NextResponse.json({ error: error.message || 'Error cambiando estado de OP' }, { status: 500 });
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const idOrdenPago = Number(params.id);
+    if (!idOrdenPago) {
+      return NextResponse.json({ error: 'ID de Orden de Pago inválido.' }, { status: 400 });
+    }
+
+    if (!extractBearerToken(request)) {
+      return NextResponse.json({ error: 'Token de autorización no proporcionado.' }, { status: 401 });
+    }
+
+    const supabase = getRequestSupabaseClient(request);
+
+    const { data: existingOp } = await supabase
+      .from('Orden_Pago')
+      .select('Detalle_OrdenPago(ID_DetalleRequerimiento)')
+      .eq('ID_OrdenPago', idOrdenPago)
+      .maybeSingle();
+
+    const affectedItemIds: number[] = (existingOp?.Detalle_OrdenPago || [])
+      .map((d: any) => Number(d.ID_DetalleRequerimiento))
+      .filter((id: number) => id > 0);
+
+    await eliminarArchivosOrdenPago(supabase, idOrdenPago);
+
+    const { error: deleteErr } = await supabase
+      .from('Orden_Pago')
+      .delete()
+      .eq('ID_OrdenPago', idOrdenPago);
+
+    if (deleteErr) {
+      throw new Error('Error eliminando la Orden de Pago: ' + deleteErr.message);
+    }
+
+    await sincronizarEstadosItemsRequerimiento(supabase, affectedItemIds);
+
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    console.error('Error en DELETE /api/ordenes-pago/[id]:', error);
+    return NextResponse.json({ error: error.message || 'Error eliminando la OP' }, { status: 500 });
+  }
+}
