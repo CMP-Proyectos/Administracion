@@ -255,18 +255,29 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
         window.open(result.fileUrl, '_blank');
       }
 
-      const alertsCount = Array.isArray(result?.metradoAlerts)
+      const metradoAlertsCount = Array.isArray(result?.metradoAlerts)
         ? result.metradoAlerts.length
         : 0;
+      const precioAlertsCount = Array.isArray(result?.precioAlerts)
+        ? result.precioAlerts.length
+        : 0;
+      const hasAlerts = metradoAlertsCount > 0 || precioAlertsCount > 0;
+
+      const alertParts: string[] = [];
+      if (metradoAlertsCount > 0) {
+        alertParts.push(`${metradoAlertsCount} ítem(s) superan metrado`);
+      }
+      if (precioAlertsCount > 0) {
+        alertParts.push(`${precioAlertsCount} ítem(s) superan precio unitario`);
+      }
 
       setAlertInfo({
-        severity: alertsCount > 0 ? 'warning' : 'success',
-        message:
-          alertsCount > 0
-            ? `Orden de Pago guardada y Excel generado correctamente. Aviso: ${alertsCount} ítem(s) superan el metrado del requerimiento (se notificó al Administrador).`
-            : editingId
-            ? `OP-${editingId} actualizada y archivo Excel regenerado correctamente.`
-            : `OP-${result?.orden?.ID_OrdenPago ?? ''} creada y archivo Excel generado correctamente.`,
+        severity: hasAlerts ? 'warning' : 'success',
+        message: hasAlerts
+          ? `Orden de Pago guardada y Excel generado correctamente. Aviso: ${alertParts.join(' y ')} (se notificó al Administrador).`
+          : editingId
+          ? `OP-${editingId} actualizada y archivo Excel regenerado correctamente.`
+          : `OP-${result?.orden?.ID_OrdenPago ?? ''} creada y archivo Excel generado correctamente.`,
       });
 
       setFormOpen(false);
@@ -575,7 +586,14 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
                   const isOpen = Boolean(expandedIds[idOp]);
                   const itemsList = op.Detalle_OrdenPago || [];
                   const latestFileUrl = op.Orden_Pago_Archivos?.[0]?.URL_Archivo || null;
-                  const hasMetradoAlert = itemsList.some((it) => it.Supera_Metrado);
+                  const isActiveOp = op.Estado !== 'Cancelada';
+                  const hasPendingAlert =
+                    isActiveOp &&
+                    itemsList.some(
+                      (it) =>
+                        (Boolean(it.Supera_Metrado) && !it.Alerta_Metrado_Validada) ||
+                        (Boolean(it.Supera_Precio_Unitario) && !it.Alerta_Precio_Validada)
+                    );
 
                   return (
                     <React.Fragment key={idOp}>
@@ -588,8 +606,8 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
                         <TableCell sx={{ ...nowrapCell, fontWeight: 700 }}>
                           <Stack direction="row" spacing={0.5} alignItems="center">
                             <span>OP-{idOp}</span>
-                            {hasMetradoAlert && (
-                              <Tooltip title="Uno o más ítems de esta OP superan el metrado del requerimiento">
+                            {hasPendingAlert && (
+                              <Tooltip title="Uno o más ítems de esta OP superan el metrado o precio unitario del requerimiento (pendiente de validación)">
                                 <WarningAmberIcon fontSize="small" color="warning" />
                               </Tooltip>
                             )}
@@ -758,28 +776,48 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
                                           <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                                             <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
                                               <span>{det.Cantidad}</span>
-                                              {det.Supera_Metrado && (
-                                                <Tooltip
-                                                  title={`Supera el metrado del requerimiento (${rqDet?.Cantidad ?? '-'})`}
-                                                >
-                                                  <Chip
-                                                    size="small"
-                                                    color="warning"
-                                                    icon={<WarningAmberIcon />}
-                                                    label="Excede RQ"
-                                                  />
-                                                </Tooltip>
-                                              )}
+                                              {isActiveOp &&
+                                                det.Supera_Metrado &&
+                                                !det.Alerta_Metrado_Validada && (
+                                                  <Tooltip
+                                                    title={`Supera el metrado del requerimiento (${rqDet?.Cantidad ?? '-'})`}
+                                                  >
+                                                    <Chip
+                                                      size="small"
+                                                      color="warning"
+                                                      icon={<WarningAmberIcon />}
+                                                      label="Excede RQ"
+                                                    />
+                                                  </Tooltip>
+                                                )}
                                             </Stack>
                                           </TableCell>
                                           <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                             {rqDet?.Unidad?.Nombre || '-'}
                                           </TableCell>
                                           <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                                            {Number(det.Precio_Unitario).toLocaleString('es-PE', {
-                                              minimumFractionDigits: 2,
-                                              maximumFractionDigits: 2,
-                                            })}
+                                            <Stack direction="row" spacing={0.5} justifyContent="flex-end" alignItems="center">
+                                              <span>
+                                                {Number(det.Precio_Unitario).toLocaleString('es-PE', {
+                                                  minimumFractionDigits: 2,
+                                                  maximumFractionDigits: 2,
+                                                })}
+                                              </span>
+                                              {isActiveOp &&
+                                                det.Supera_Precio_Unitario &&
+                                                !det.Alerta_Precio_Validada && (
+                                                  <Tooltip
+                                                    title={`Supera el precio unitario del requerimiento (${formatCurrency(Number(rqDet?.Precio_Unitario) || 0, op.Moneda)})`}
+                                                  >
+                                                    <Chip
+                                                      size="small"
+                                                      color="warning"
+                                                      icon={<WarningAmberIcon />}
+                                                      label="Excede RQ"
+                                                    />
+                                                  </Tooltip>
+                                                )}
+                                            </Stack>
                                           </TableCell>
                                           <TableCell
                                             align="right"

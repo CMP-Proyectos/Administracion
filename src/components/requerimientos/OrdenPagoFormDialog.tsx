@@ -28,6 +28,7 @@ import {
 import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
 
 import {
   ESTADOS_ORDEN_PAGO,
@@ -60,6 +61,7 @@ export interface SelectableRqItem {
   Cantidad_RQ: number;
   Cantidad_Usada_Otras_OP: number;
   Precio_Unitario: number;
+  Tiene_OP_Activa_Otra: boolean;
   ProveedorNombre: string;
   ProveedorRuc: string;
   ProveedorBanco: string;
@@ -69,6 +71,7 @@ export interface SelectableRqItem {
 interface SelectedOpItemDraft {
   item: SelectableRqItem;
   cantidad: string;
+  precioUnitario: string;
 }
 
 interface OrdenPagoFormDialogProps {
@@ -102,8 +105,14 @@ export default function OrdenPagoFormDialog({
   const [pickerValue, setPickerValue] = useState<SelectableRqItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Filtros para agregar varios ítems de una sola vez
+  const [bulkRqNumber, setBulkRqNumber] = useState<string>('ALL');
+  const [bulkEspecialidad, setBulkEspecialidad] = useState<string>('ALL');
+  const [bulkNaturaleza, setBulkNaturaleza] = useState<string>('ALL');
+
   // Construye el catálogo de ítems seleccionables a partir de requerimientos Aprobados del proyecto
   const allSelectableItems = useMemo<SelectableRqItem[]>(() => {
+    const editingOpId = editingOp?.ID_OrdenPago;
     // Si estamos editando una OP, restamos su propia cantidad para calcular correctamente lo usado en OTRAS OPs
     const currentEditingQtyMap = new Map<number, number>();
     if (editingOp && editingOp.Estado !== 'Cancelada') {
@@ -128,6 +137,9 @@ export default function OrdenPagoFormDialog({
         const totalUsed = Number(it.Cantidad_OP_Acumulada) || 0;
         const ownQty = currentEditingQtyMap.get(detId) || 0;
         const usedInOtherOps = Math.max(0, Math.round((totalUsed - ownQty) * 10000) / 10000);
+        const otherActiveOpIds = (it.OP_Ids || []).filter((opId) =>
+          editingOpId ? opId !== editingOpId : true
+        );
 
         list.push({
           ID_DetalleRequerimiento: detId,
@@ -142,6 +154,7 @@ export default function OrdenPagoFormDialog({
           Cantidad_RQ: Number(it.Cantidad) || 0,
           Cantidad_Usada_Otras_OP: usedInOtherOps,
           Precio_Unitario: Number(it.Precio_Unitario) || 0,
+          Tiene_OP_Activa_Otra: otherActiveOpIds.length > 0,
           ProveedorNombre: it.Proveedor?.Nombre_Proveedor || '',
           ProveedorRuc: it.Proveedor?.RUC || '',
           ProveedorBanco: it.Proveedor?.Banco || '',
@@ -163,6 +176,9 @@ export default function OrdenPagoFormDialog({
     if (!open) return;
     setFormError(null);
     setPickerValue(null);
+    setBulkRqNumber('ALL');
+    setBulkEspecialidad('ALL');
+    setBulkNaturaleza('ALL');
 
     if (editingOp) {
       setMoneda(normalizeMoneda(editingOp.Moneda));
@@ -174,7 +190,11 @@ export default function OrdenPagoFormDialog({
       (editingOp.Detalle_OrdenPago || []).forEach((det) => {
         const found = selectableById.get(Number(det.ID_DetalleRequerimiento));
         if (found) {
-          drafts.push({ item: found, cantidad: String(det.Cantidad ?? found.Cantidad_RQ) });
+          drafts.push({
+            item: found,
+            cantidad: String(det.Cantidad ?? found.Cantidad_RQ),
+            precioUnitario: String(det.Precio_Unitario ?? found.Precio_Unitario),
+          });
         }
       });
       setSelectedItems(drafts);
@@ -187,18 +207,57 @@ export default function OrdenPagoFormDialog({
     }
   }, [open, editingOp, selectableById]);
 
-  // Solo ítems de la misma moneda que la OP y aún no agregados
+  // Solo ítems de la misma moneda, que no estén en otra OP activa y aún no agregados a esta OP
   const availableOptions = useMemo(() => {
     const chosenIds = new Set(selectedItems.map((s) => s.item.ID_DetalleRequerimiento));
     return allSelectableItems.filter(
-      (it) => it.Moneda === moneda && !chosenIds.has(it.ID_DetalleRequerimiento)
+      (it) =>
+        it.Moneda === moneda &&
+        !it.Tiene_OP_Activa_Otra &&
+        !chosenIds.has(it.ID_DetalleRequerimiento)
     );
   }, [allSelectableItems, moneda, selectedItems]);
+
+  const bulkFilterOptions = useMemo(() => {
+    const rqSet = new Set<number>();
+    const espSet = new Set<string>();
+    const natSet = new Set<string>();
+
+    availableOptions.forEach((it) => {
+      rqSet.add(it.Numero_Requerimiento);
+      if (it.EspecialidadNombre) espSet.add(it.EspecialidadNombre);
+      if (it.NaturalezaNombre) natSet.add(it.NaturalezaNombre);
+    });
+
+    return {
+      rqNumbers: Array.from(rqSet).sort((a, b) => a - b),
+      especialidades: Array.from(espSet).sort((a, b) => a.localeCompare(b)),
+      naturalezas: Array.from(natSet).sort((a, b) => a.localeCompare(b)),
+    };
+  }, [availableOptions]);
+
+  const bulkMatchingItems = useMemo(() => {
+    return availableOptions.filter((it) => {
+      if (bulkRqNumber !== 'ALL' && String(it.Numero_Requerimiento) !== bulkRqNumber) {
+        return false;
+      }
+      if (bulkEspecialidad !== 'ALL' && it.EspecialidadNombre !== bulkEspecialidad) {
+        return false;
+      }
+      if (bulkNaturaleza !== 'ALL' && it.NaturalezaNombre !== bulkNaturaleza) {
+        return false;
+      }
+      return true;
+    });
+  }, [availableOptions, bulkRqNumber, bulkEspecialidad, bulkNaturaleza]);
 
   const handleCurrencyChange = (nextCurrency: MonedaSistema) => {
     if (nextCurrency === moneda) return;
     setMoneda(nextCurrency);
     setPickerValue(null);
+    setBulkRqNumber('ALL');
+    setBulkEspecialidad('ALL');
+    setBulkNaturaleza('ALL');
     if (selectedItems.length > 0) {
       // Mantiene consistencia de moneda dentro de una misma OP
       setSelectedItems([]);
@@ -211,19 +270,45 @@ export default function OrdenPagoFormDialog({
   const handleAddItem = (item: SelectableRqItem | null) => {
     if (!item) return;
     setFormError(null);
-    const remaining = Math.max(
-      0,
-      Math.round((item.Cantidad_RQ - item.Cantidad_Usada_Otras_OP) * 10000) / 10000
-    );
-    const initialQty = remaining > 0 ? remaining : item.Cantidad_RQ;
-    setSelectedItems((prev) => [...prev, { item, cantidad: String(initialQty) }]);
+    setSelectedItems((prev) => [
+      ...prev,
+      {
+        item,
+        cantidad: String(item.Cantidad_RQ),
+        precioUnitario: String(item.Precio_Unitario),
+      },
+    ]);
     setPickerValue(null);
+  };
+
+  const handleBulkAdd = () => {
+    if (bulkMatchingItems.length === 0) return;
+    setFormError(null);
+    setSelectedItems((prev) => [
+      ...prev,
+      ...bulkMatchingItems.map((item) => ({
+        item,
+        cantidad: String(item.Cantidad_RQ),
+        precioUnitario: String(item.Precio_Unitario),
+      })),
+    ]);
+    setBulkRqNumber('ALL');
+    setBulkEspecialidad('ALL');
+    setBulkNaturaleza('ALL');
   };
 
   const handleQuantityChange = (detId: number, value: string) => {
     setSelectedItems((prev) =>
       prev.map((row) =>
         row.item.ID_DetalleRequerimiento === detId ? { ...row, cantidad: value } : row
+      )
+    );
+  };
+
+  const handleUnitPriceChange = (detId: number, value: string) => {
+    setSelectedItems((prev) =>
+      prev.map((row) =>
+        row.item.ID_DetalleRequerimiento === detId ? { ...row, precioUnitario: value } : row
       )
     );
   };
@@ -257,19 +342,34 @@ export default function OrdenPagoFormDialog({
       acumulado: number;
       unidad: string;
     }> = [];
+    const overPrecioList: Array<{
+      rqNum: number;
+      desc: string;
+      precioRq: number;
+      precioOp: number;
+    }> = [];
 
     selectedItems.forEach((s) => {
       const qty = parseFloat(s.cantidad) || 0;
-      importe += qty * s.item.Precio_Unitario;
-      const acumulado =
-        Math.round((s.item.Cantidad_Usada_Otras_OP + qty) * 10000) / 10000;
-      if (acumulado > s.item.Cantidad_RQ + 0.0001) {
+      const unitPrice = parseFloat(s.precioUnitario) || 0;
+      importe += qty * unitPrice;
+
+      if (qty > s.item.Cantidad_RQ + 0.0001) {
         overMetradoList.push({
           rqNum: s.item.Numero_Requerimiento,
           desc: s.item.Descripcion,
           solicitado: s.item.Cantidad_RQ,
-          acumulado,
+          acumulado: qty,
           unidad: s.item.UnidadNombre,
+        });
+      }
+
+      if (unitPrice > s.item.Precio_Unitario + 0.0001) {
+        overPrecioList.push({
+          rqNum: s.item.Numero_Requerimiento,
+          desc: s.item.Descripcion,
+          precioRq: s.item.Precio_Unitario,
+          precioOp: unitPrice,
         });
       }
     });
@@ -283,6 +383,7 @@ export default function OrdenPagoFormDialog({
       solicitante: uniqueSol.length === 0 ? '—' : uniqueSol.join(', '),
       importe: Math.round(importe * 100) / 100,
       overMetradoList,
+      overPrecioList,
     };
   }, [selectedItems]);
 
@@ -299,15 +400,25 @@ export default function OrdenPagoFormDialog({
     for (let i = 0; i < selectedItems.length; i++) {
       const row = selectedItems[i];
       const qty = parseFloat(row.cantidad);
+      const unitPrice = parseFloat(row.precioUnitario);
+
       if (Number.isNaN(qty) || qty <= 0) {
         setFormError(
           `La cantidad del ítem #${i + 1} (${row.item.Descripcion}) debe ser mayor a 0.`
         );
         return;
       }
+      if (Number.isNaN(unitPrice) || unitPrice < 0) {
+        setFormError(
+          `El precio unitario del ítem #${i + 1} (${row.item.Descripcion}) debe ser 0 o mayor.`
+        );
+        return;
+      }
+
       parsedItems.push({
         ID_DetalleRequerimiento: row.item.ID_DetalleRequerimiento,
         Cantidad: qty,
+        Precio_Unitario: unitPrice,
       });
     }
 
@@ -490,23 +601,31 @@ export default function OrdenPagoFormDialog({
             </Grid>
           </Paper>
 
-          {/* Alerta si algún ítem supera su metrado de requerimiento */}
-          {computedSummary.overMetradoList.length > 0 && (
+          {/* Alertas en vivo si algún ítem supera metrado o precio unitario del requerimiento */}
+          {(computedSummary.overMetradoList.length > 0 ||
+            computedSummary.overPrecioList.length > 0) && (
             <Alert severity="warning" icon={<WarningAmberIcon />} sx={{ mb: 2 }}>
               <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
-                Aviso de metrado superado (se permitirá guardar y se notificará al Administrador):
+                Aviso de valores superados (se permitirá guardar y se notificará al Administrador):
               </Typography>
               <Stack spacing={0.25}>
                 {computedSummary.overMetradoList.map((al, idx) => (
-                  <Typography key={idx} variant="body2">
-                    • <b>RQ-{al.rqNum}</b> — {al.desc}: solicitado{' '}
+                  <Typography key={`m-${idx}`} variant="body2">
+                    • [Metrado] <b>RQ-{al.rqNum}</b> — {al.desc}: solicitado{' '}
                     <b>
                       {al.solicitado} {al.unidad}
                     </b>
-                    , acumulado en OPs{' '}
+                    , en OP{' '}
                     <b>
                       {al.acumulado} {al.unidad}
                     </b>
+                  </Typography>
+                ))}
+                {computedSummary.overPrecioList.map((al, idx) => (
+                  <Typography key={`p-${idx}`} variant="body2">
+                    • [P. Unit.] <b>RQ-{al.rqNum}</b> — {al.desc}: RQ{' '}
+                    <b>{formatCurrency(al.precioRq, moneda)}</b>, en OP{' '}
+                    <b>{formatCurrency(al.precioOp, moneda)}</b>
                   </Typography>
                 ))}
               </Stack>
@@ -515,10 +634,91 @@ export default function OrdenPagoFormDialog({
 
           <Divider sx={{ my: 2 }} />
 
-          {/* Buscador de ítems aprobados en la misma moneda */}
+          {/* Carga masiva de ítems por Requerimiento, Especialidad o Naturaleza */}
+          <Paper
+            variant="outlined"
+            sx={{ p: 2, mb: 2, borderRadius: '14px', backgroundColor: '#F8FAFC' }}
+          >
+            <Typography
+              variant="subtitle2"
+              sx={{ fontWeight: 700, color: styles.palette.navy, mb: 1.5 }}
+            >
+              Agregar varios ítems por filtro ({moneda})
+            </Typography>
+            <Grid container spacing={1.5} alignItems="center">
+              <Grid item xs={12} sm={4} md={3}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Requerimiento (RQ)"
+                  value={bulkRqNumber}
+                  onChange={(e) => setBulkRqNumber(e.target.value)}
+                  sx={{ backgroundColor: '#FFFFFF' }}
+                >
+                  <MenuItem value="ALL">Todos los RQ</MenuItem>
+                  {bulkFilterOptions.rqNumbers.map((num) => (
+                    <MenuItem key={num} value={String(num)}>
+                      RQ-{num}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid item xs={12} sm={4} md={3}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Especialidad"
+                  value={bulkEspecialidad}
+                  onChange={(e) => setBulkEspecialidad(e.target.value)}
+                  sx={{ backgroundColor: '#FFFFFF' }}
+                >
+                  <MenuItem value="ALL">Todas</MenuItem>
+                  {bulkFilterOptions.especialidades.map((esp) => (
+                    <MenuItem key={esp} value={esp}>
+                      {esp}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid item xs={12} sm={4} md={3}>
+                <TextField
+                  select
+                  fullWidth
+                  size="small"
+                  label="Naturaleza"
+                  value={bulkNaturaleza}
+                  onChange={(e) => setBulkNaturaleza(e.target.value)}
+                  sx={{ backgroundColor: '#FFFFFF' }}
+                >
+                  <MenuItem value="ALL">Todas</MenuItem>
+                  {bulkFilterOptions.naturalezas.map((nat) => (
+                    <MenuItem key={nat} value={nat}>
+                      {nat}
+                    </MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid item xs={12} md={3}>
+                <Button
+                  fullWidth
+                  variant="outlined"
+                  startIcon={<PlaylistAddIcon />}
+                  disabled={saving || bulkMatchingItems.length === 0}
+                  onClick={handleBulkAdd}
+                  sx={styles.components.buttonSecondary}
+                >
+                  Agregar ({bulkMatchingItems.length})
+                </Button>
+              </Grid>
+            </Grid>
+          </Paper>
+
+          {/* Buscador individual de ítems aprobados sin OP activa en la misma moneda */}
           <Box sx={{ mb: 2 }}>
             <Typography variant="subtitle1" sx={{ fontWeight: 700, color: styles.palette.navy, mb: 1 }}>
-              Seleccionar Ítems de Requerimientos Aprobados ({moneda})
+              Seleccionar Ítem Individual de Requerimientos Aprobados ({moneda})
             </Typography>
             <Autocomplete
               size="small"
@@ -544,29 +744,22 @@ export default function OrdenPagoFormDialog({
                     opt.NaturalezaNombre.toLowerCase().includes(q)
                 );
               }}
-              renderOption={(props, opt) => {
-                const available = Math.max(
-                  0,
-                  Math.round((opt.Cantidad_RQ - opt.Cantidad_Usada_Otras_OP) * 10000) / 10000
-                );
-                return (
-                  <li {...props} key={opt.ID_DetalleRequerimiento}>
-                    <Box sx={{ width: '100%' }}>
-                      <Typography variant="body2" sx={{ fontWeight: 700 }}>
-                        RQ-{opt.Numero_Requerimiento} · Ítem #{opt.Numero_Item} — {opt.Descripcion}
-                      </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {opt.EspecialidadNombre} · {opt.NaturalezaNombre} · Proveedor:{' '}
-                        <b>{opt.ProveedorNombre}</b> ({opt.ProveedorRuc || 'Sin doc.'}) · P. Unit:{' '}
-                        {formatCurrency(opt.Precio_Unitario, opt.Moneda)} · Cant. RQ:{' '}
-                        {opt.Cantidad_RQ} {opt.UnidadNombre} · En otras OPs:{' '}
-                        {opt.Cantidad_Usada_Otras_OP} · Disponible: <b>{available}</b>
-                      </Typography>
-                    </Box>
-                  </li>
-                );
-              }}
-              noOptionsText={`No hay más ítems aprobados disponibles en ${moneda}.`}
+              renderOption={(props, opt) => (
+                <li {...props} key={opt.ID_DetalleRequerimiento}>
+                  <Box sx={{ width: '100%' }}>
+                    <Typography variant="body2" sx={{ fontWeight: 700 }}>
+                      RQ-{opt.Numero_Requerimiento} · Ítem #{opt.Numero_Item} — {opt.Descripcion}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary">
+                      {opt.EspecialidadNombre} · {opt.NaturalezaNombre} · Proveedor:{' '}
+                      <b>{opt.ProveedorNombre}</b> ({opt.ProveedorRuc || 'Sin doc.'}) · P. Unit:{' '}
+                      {formatCurrency(opt.Precio_Unitario, opt.Moneda)} · Cant. RQ:{' '}
+                      {opt.Cantidad_RQ} {opt.UnidadNombre}
+                    </Typography>
+                  </Box>
+                </li>
+              )}
+              noOptionsText={`No hay más ítems aprobados sin OP activa en ${moneda}.`}
               renderInput={(params) => (
                 <TextField
                   {...params}
@@ -606,10 +799,10 @@ export default function OrdenPagoFormDialog({
               <TableBody>
                 {selectedItems.map((row, idx) => {
                   const qty = parseFloat(row.cantidad) || 0;
-                  const rowTotal = Math.round(qty * row.item.Precio_Unitario * 100) / 100;
-                  const totalConEsta =
-                    Math.round((row.item.Cantidad_Usada_Otras_OP + qty) * 10000) / 10000;
-                  const exceeds = totalConEsta > row.item.Cantidad_RQ + 0.0001;
+                  const unitPrice = parseFloat(row.precioUnitario) || 0;
+                  const rowTotal = Math.round(qty * unitPrice * 100) / 100;
+                  const exceedsQty = qty > row.item.Cantidad_RQ + 0.0001;
+                  const exceedsPrice = unitPrice > row.item.Precio_Unitario + 0.0001;
 
                   return (
                     <TableRow key={row.item.ID_DetalleRequerimiento}>
@@ -634,20 +827,38 @@ export default function OrdenPagoFormDialog({
                           onChange={(e) =>
                             handleQuantityChange(row.item.ID_DetalleRequerimiento, e.target.value)
                           }
-                          error={exceeds}
+                          error={exceedsQty}
                           helperText={
-                            exceeds
+                            exceedsQty
                               ? `Supera RQ (${row.item.Cantidad_RQ})`
-                              : `RQ: ${row.item.Cantidad_RQ} · Otras OP: ${row.item.Cantidad_Usada_Otras_OP}`
+                              : `RQ: ${row.item.Cantidad_RQ}`
                           }
                           sx={{ width: 135 }}
                         />
                       </TableCell>
-                      <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                        {row.item.Precio_Unitario.toLocaleString('es-PE', {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
+                      <TableCell sx={{ minWidth: 145 }}>
+                        <TextField
+                          size="small"
+                          type="number"
+                          inputProps={{ min: 0, step: 'any' }}
+                          value={row.precioUnitario}
+                          onChange={(e) =>
+                            handleUnitPriceChange(row.item.ID_DetalleRequerimiento, e.target.value)
+                          }
+                          error={exceedsPrice}
+                          helperText={
+                            exceedsPrice
+                              ? `Supera RQ (${row.item.Precio_Unitario.toLocaleString('es-PE', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })})`
+                              : `RQ: ${row.item.Precio_Unitario.toLocaleString('es-PE', {
+                                  minimumFractionDigits: 2,
+                                  maximumFractionDigits: 2,
+                                })}`
+                          }
+                          sx={{ width: 140 }}
+                        />
                       </TableCell>
                       <TableCell align="right" sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>
                         {formatCurrency(rowTotal, moneda)}

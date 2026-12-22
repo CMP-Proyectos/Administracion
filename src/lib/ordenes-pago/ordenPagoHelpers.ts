@@ -8,6 +8,15 @@ import {
 import { MonedaSistema, normalizeMoneda } from '@/constants/monedas';
 import { getUserFullNamesMap } from '@/lib/userProfileHelper';
 
+export interface ExistingOpDetalleValidation {
+  Cantidad: number;
+  Precio_Unitario: number;
+  Alerta_Metrado_Validada?: boolean;
+  Alerta_Precio_Validada?: boolean;
+  ID_Usuario_Validacion_Alerta?: string | null;
+  Fecha_Validacion_Alerta?: string | null;
+}
+
 export interface EnrichedOpItem {
   ID_DetalleRequerimiento: number;
   Numero_Item: number;
@@ -21,6 +30,7 @@ export interface EnrichedOpItem {
   Descripcion: string;
   Cantidad_RQ: number;
   Cantidad: number;
+  Precio_Unitario_RQ: number;
   Precio_Unitario: number;
   Total: number;
   ProveedorNombre: string;
@@ -28,6 +38,11 @@ export interface EnrichedOpItem {
   ProveedorCuenta: string;
   ProveedorBanco: string;
   Supera_Metrado: boolean;
+  Supera_Precio_Unitario: boolean;
+  Alerta_Metrado_Validada: boolean;
+  Alerta_Precio_Validada: boolean;
+  ID_Usuario_Validacion_Alerta: string | null;
+  Fecha_Validacion_Alerta: string | null;
   Cantidad_Acumulada_OP: number;
 }
 
@@ -47,6 +62,13 @@ export interface PreparedOrdenPagoData {
     Descripcion: string;
     Cantidad_RQ: number;
     Cantidad_Acumulada_OP: number;
+  }>;
+  precioAlerts: Array<{
+    ID_DetalleRequerimiento: number;
+    Numero_Requerimiento: number;
+    Descripcion: string;
+    Precio_Unitario_RQ: number;
+    Precio_Unitario_OP: number;
   }>;
 }
 
@@ -97,19 +119,28 @@ export async function prepararDatosOrdenPago(
   coordinadorUserId: string,
   monedaSeleccionada: MonedaSistema,
   rawItems: OrdenPagoItemInput[],
-  excludeOpId?: number
+  excludeOpId?: number,
+  existingValidationMap?: Map<number, ExistingOpDetalleValidation>,
+  options?: { skipActiveOpConflictCheck?: boolean }
 ): Promise<PreparedOrdenPagoData> {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
     throw new Error('La orden de pago debe contener al menos un ítem de requerimiento.');
   }
 
-  const detalleIds = Array.from(
-    new Set(rawItems.map((it) => Number(it.ID_DetalleRequerimiento)).filter((id) => id > 0))
-  );
-
-  if (detalleIds.length === 0) {
-    throw new Error('No se encontraron ítems de requerimiento válidos.');
+  // Impide repetir el mismo ítem de requerimiento dentro de la misma OP
+  const seenItemIds = new Set<number>();
+  for (const raw of rawItems) {
+    const detId = Number(raw.ID_DetalleRequerimiento);
+    if (!Number.isInteger(detId) || detId <= 0) {
+      throw new Error('Se encontró un identificador de ítem de requerimiento inválido.');
+    }
+    if (seenItemIds.has(detId)) {
+      throw new Error('No se puede agregar el mismo ítem de requerimiento más de una vez en la misma Orden de Pago.');
+    }
+    seenItemIds.add(detId);
   }
+
+  const detalleIds = Array.from(seenItemIds);
 
   // Obtiene proyecto, ítems de requerimiento y OPs previas en paralelo
   const [projRes, detRes, prevOpRes] = await Promise.all([
@@ -153,33 +184,27 @@ export async function prepararDatosOrdenPago(
   ];
   const userNamesMap = await getUserFullNamesMap(supabase, allUserIds);
 
-  // Suma cantidades ya usadas en otras OPs activas (no canceladas) por ítem
+  // Registra qué ítems ya pertenecen a otra OP activa (no cancelada) para impedir duplicarlos
   const usedQtyByItem = new Map<number, number>();
+  const activeOpByItem = new Map<number, number>();
   if (!prevOpRes.error && prevOpRes.data) {
     prevOpRes.data.forEach((row: any) => {
       if (row.Orden_Pago?.Estado === 'Cancelada') return;
       if (excludeOpId && Number(row.ID_OrdenPago) === excludeOpId) return;
       const detId = Number(row.ID_DetalleRequerimiento);
+      const opId = Number(row.ID_OrdenPago);
       const qty = Number(row.Cantidad) || 0;
+      if (opId > 0 && !activeOpByItem.has(detId)) {
+        activeOpByItem.set(detId, opId);
+      }
       usedQtyByItem.set(detId, Math.round(((usedQtyByItem.get(detId) || 0) + qty) * 10000) / 10000);
     });
   }
 
-  // Acumula cantidades dentro de esta misma OP por si el mismo ítem apareciera repetido
-  const currentOpQtyByItem = new Map<number, number>();
-  rawItems.forEach((raw) => {
-    const detId = Number(raw.ID_DetalleRequerimiento);
-    const qty = Number(raw.Cantidad) || 0;
-    currentOpQtyByItem.set(
-      detId,
-      Math.round(((currentOpQtyByItem.get(detId) || 0) + qty) * 10000) / 10000
-    );
-  });
-
   const normalizedTargetCurrency = normalizeMoneda(monedaSeleccionada);
   const enrichedItems: EnrichedOpItem[] = [];
   const metradoAlerts: PreparedOrdenPagoData['metradoAlerts'] = [];
-  const alertedIds = new Set<number>();
+  const precioAlerts: PreparedOrdenPagoData['precioAlerts'] = [];
 
   let importe = 0;
 
@@ -200,6 +225,15 @@ export async function prepararDatosOrdenPago(
       );
     }
 
+    if (!options?.skipActiveOpConflictCheck) {
+      const existingActiveOpId = activeOpByItem.get(detId);
+      if (existingActiveOpId) {
+        throw new Error(
+          `El ítem "${det.Descripcion}" (RQ-${rq.Numero_Requerimiento}) ya pertenece a la Orden de Pago activa OP-${existingActiveOpId} y no puede agregarse a otra OP.`
+        );
+      }
+    }
+
     const itemMoneda = normalizeMoneda(rq.Moneda);
     if (itemMoneda !== normalizedTargetCurrency) {
       throw new Error(
@@ -212,25 +246,63 @@ export async function prepararDatosOrdenPago(
       throw new Error(`La cantidad del ítem #${index + 1} debe ser mayor a 0.`);
     }
 
-    const precioUnitario = Number(det.Precio_Unitario) || 0;
+    const precioRq = Number(det.Precio_Unitario) || 0;
+    const precioUnitario =
+      raw.Precio_Unitario !== undefined && raw.Precio_Unitario !== null
+        ? Number(raw.Precio_Unitario)
+        : precioRq;
+
+    if (!Number.isFinite(precioUnitario) || precioUnitario < 0) {
+      throw new Error(`El precio unitario del ítem #${index + 1} debe ser 0 o mayor.`);
+    }
+
     const total = Math.round(cantidad * precioUnitario * 100) / 100;
     importe = Math.round((importe + total) * 100) / 100;
 
     const cantidadRq = Number(det.Cantidad) || 0;
     const cantidadAcumulada =
-      Math.round(
-        ((usedQtyByItem.get(detId) || 0) + (currentOpQtyByItem.get(detId) || 0)) * 10000
-      ) / 10000;
-    const superaMetrado = cantidadAcumulada > cantidadRq + 0.0001;
+      Math.round(((usedQtyByItem.get(detId) || 0) + cantidad) * 10000) / 10000;
+    const superaMetrado = cantidad > cantidadRq + 0.0001;
+    const superaPrecio = precioUnitario > precioRq + 0.0001;
 
-    if (superaMetrado && !alertedIds.has(detId)) {
-      alertedIds.add(detId);
+    // Preserva validaciones previas del administrador solo si cantidad/precio no aumentaron
+    const existing = existingValidationMap?.get(detId);
+    const alertaMetradoValidada = Boolean(
+      superaMetrado &&
+        existing?.Alerta_Metrado_Validada === true &&
+        cantidad <= existing.Cantidad + 0.0001
+    );
+    const alertaPrecioValidada = Boolean(
+      superaPrecio &&
+        existing?.Alerta_Precio_Validada === true &&
+        precioUnitario <= existing.Precio_Unitario + 0.0001
+    );
+
+    const keepValidationMeta = alertaMetradoValidada || alertaPrecioValidada;
+    const usuarioValidacion = keepValidationMeta
+      ? existing?.ID_Usuario_Validacion_Alerta || null
+      : null;
+    const fechaValidacion = keepValidationMeta
+      ? existing?.Fecha_Validacion_Alerta || null
+      : null;
+
+    if (superaMetrado && !alertaMetradoValidada) {
       metradoAlerts.push({
         ID_DetalleRequerimiento: detId,
         Numero_Requerimiento: Number(rq.Numero_Requerimiento),
         Descripcion: det.Descripcion || '',
         Cantidad_RQ: cantidadRq,
         Cantidad_Acumulada_OP: cantidadAcumulada,
+      });
+    }
+
+    if (superaPrecio && !alertaPrecioValidada) {
+      precioAlerts.push({
+        ID_DetalleRequerimiento: detId,
+        Numero_Requerimiento: Number(rq.Numero_Requerimiento),
+        Descripcion: det.Descripcion || '',
+        Precio_Unitario_RQ: precioRq,
+        Precio_Unitario_OP: precioUnitario,
       });
     }
 
@@ -247,6 +319,7 @@ export async function prepararDatosOrdenPago(
       Descripcion: det.Descripcion || '',
       Cantidad_RQ: cantidadRq,
       Cantidad: cantidad,
+      Precio_Unitario_RQ: precioRq,
       Precio_Unitario: precioUnitario,
       Total: total,
       ProveedorNombre: det.Proveedor?.Nombre_Proveedor || '',
@@ -254,6 +327,11 @@ export async function prepararDatosOrdenPago(
       ProveedorCuenta: det.Proveedor?.Cuenta || '',
       ProveedorBanco: det.Proveedor?.Banco || '',
       Supera_Metrado: superaMetrado,
+      Supera_Precio_Unitario: superaPrecio,
+      Alerta_Metrado_Validada: alertaMetradoValidada,
+      Alerta_Precio_Validada: alertaPrecioValidada,
+      ID_Usuario_Validacion_Alerta: usuarioValidacion,
+      Fecha_Validacion_Alerta: fechaValidacion,
       Cantidad_Acumulada_OP: cantidadAcumulada,
     });
   });
@@ -293,6 +371,7 @@ export async function prepararDatosOrdenPago(
     importe,
     items: enrichedItems,
     metradoAlerts,
+    precioAlerts,
   };
 }
 
@@ -305,6 +384,11 @@ export function buildDetalleOrdenPagoPayload(idOrdenPago: number, items: Enriche
     Precio_Unitario: it.Precio_Unitario,
     Total: it.Total,
     Supera_Metrado: it.Supera_Metrado,
+    Supera_Precio_Unitario: it.Supera_Precio_Unitario,
+    Alerta_Metrado_Validada: it.Alerta_Metrado_Validada,
+    Alerta_Precio_Validada: it.Alerta_Precio_Validada,
+    ID_Usuario_Validacion_Alerta: it.ID_Usuario_Validacion_Alerta,
+    Fecha_Validacion_Alerta: it.Fecha_Validacion_Alerta,
   }));
 }
 
@@ -346,7 +430,7 @@ export async function eliminarArchivosOrdenPago(supabase: any, idOrdenPago: numb
   }
 }
 
-// Sincroniza Estado_Coordinador en Detalle_Requerimiento y bandera Supera_Metrado en Detalle_OrdenPago
+// Sincroniza Estado_Coordinador en Detalle_Requerimiento y banderas Supera_Metrado / Supera_Precio_Unitario en Detalle_OrdenPago
 export async function sincronizarEstadosItemsRequerimiento(
   supabase: any,
   detalleRequerimientoIds: number[]
@@ -357,11 +441,11 @@ export async function sincronizarEstadosItemsRequerimiento(
   const [detRqRes, opDetRes] = await Promise.all([
     supabase
       .from('Detalle_Requerimiento')
-      .select('ID_DetalleRequerimiento, Cantidad, Estado_Coordinador')
+      .select('ID_DetalleRequerimiento, Cantidad, Precio_Unitario, Estado_Coordinador')
       .in('ID_DetalleRequerimiento', uniqueIds),
     supabase
       .from('Detalle_OrdenPago')
-      .select('ID_DetalleOP, ID_DetalleRequerimiento, Cantidad, Orden_Pago!inner(ID_OrdenPago, Estado)')
+      .select('ID_DetalleOP, ID_DetalleRequerimiento, Cantidad, Precio_Unitario, Orden_Pago!inner(ID_OrdenPago, Estado)')
       .in('ID_DetalleRequerimiento', uniqueIds),
   ]);
 
@@ -381,10 +465,13 @@ export async function sincronizarEstadosItemsRequerimiento(
   const rqIdsToPagado: number[] = [];
   const detalleOpIdsSuperaTrue: number[] = [];
   const detalleOpIdsSuperaFalse: number[] = [];
+  const detalleOpIdsPrecioTrue: number[] = [];
+  const detalleOpIdsPrecioFalse: number[] = [];
 
   for (const detRq of detRqRes.data || []) {
     const detId = Number(detRq.ID_DetalleRequerimiento);
     const metradoRq = Number(detRq.Cantidad) || 0;
+    const precioRq = Number(detRq.Precio_Unitario) || 0;
     const currentStatus = detRq.Estado_Coordinador;
     const allLinks = groupedByItem.get(detId) || [];
     const activeLinks = allLinks.filter((l) => l.Orden_Pago?.Estado !== 'Cancelada');
@@ -410,18 +497,25 @@ export async function sincronizarEstadosItemsRequerimiento(
       Math.round(
         activeLinks.reduce((acc, l) => acc + (Number(l.Cantidad) || 0), 0) * 10000
       ) / 10000;
-    const supera = totalActivo > metradoRq + 0.0001;
+    const superaMetrado = totalActivo > metradoRq + 0.0001;
 
     activeLinks.forEach((l) => {
       if (!l.ID_DetalleOP) return;
-      if (supera) detalleOpIdsSuperaTrue.push(l.ID_DetalleOP);
+      if (superaMetrado) detalleOpIdsSuperaTrue.push(l.ID_DetalleOP);
       else detalleOpIdsSuperaFalse.push(l.ID_DetalleOP);
+
+      const precioOp = Number(l.Precio_Unitario) || 0;
+      if (precioOp > precioRq + 0.0001) detalleOpIdsPrecioTrue.push(l.ID_DetalleOP);
+      else detalleOpIdsPrecioFalse.push(l.ID_DetalleOP);
     });
 
     allLinks
       .filter((l) => l.Orden_Pago?.Estado === 'Cancelada')
       .forEach((l) => {
-        if (l.ID_DetalleOP) detalleOpIdsSuperaFalse.push(l.ID_DetalleOP);
+        if (l.ID_DetalleOP) {
+          detalleOpIdsSuperaFalse.push(l.ID_DetalleOP);
+          detalleOpIdsPrecioFalse.push(l.ID_DetalleOP);
+        }
       });
   }
 
@@ -465,6 +559,22 @@ export async function sincronizarEstadosItemsRequerimiento(
         .from('Detalle_OrdenPago')
         .update({ Supera_Metrado: false })
         .in('ID_DetalleOP', detalleOpIdsSuperaFalse)
+    );
+  }
+  if (detalleOpIdsPrecioTrue.length > 0) {
+    updatePromises.push(
+      supabase
+        .from('Detalle_OrdenPago')
+        .update({ Supera_Precio_Unitario: true })
+        .in('ID_DetalleOP', detalleOpIdsPrecioTrue)
+    );
+  }
+  if (detalleOpIdsPrecioFalse.length > 0) {
+    updatePromises.push(
+      supabase
+        .from('Detalle_OrdenPago')
+        .update({ Supera_Precio_Unitario: false })
+        .in('ID_DetalleOP', detalleOpIdsPrecioFalse)
     );
   }
 

@@ -29,7 +29,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import {
   CatalogosRequerimiento,
   DetalleRequerimientoInput,
-  ESTADOS_REQUERIMIENTO,
+  ESTADOS_REQUERIMIENTO_FORM,
   EstadoRequerimiento,
   MONEDAS_REQUERIMIENTO,
   MonedaRequerimiento,
@@ -100,8 +100,9 @@ export default function RequerimientoFormDialog({
   const [items, setItems] = useState<ItemDraft[]>([createEmptyItem()]);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Modo general activable/desactivable para aplicar Especialidad y Naturaleza a todos los ítems
-  const [useGlobalCategory, setUseGlobalCategory] = useState<boolean>(false);
+  // Modos generales independientes para aplicar Especialidad y/o Naturaleza a todos los ítems
+  const [useGlobalEspecialidad, setUseGlobalEspecialidad] = useState<boolean>(false);
+  const [useGlobalNaturaleza, setUseGlobalNaturaleza] = useState<boolean>(false);
   const [globalEspecialidadId, setGlobalEspecialidadId] = useState<number | ''>('');
   const [globalNaturalezaId, setGlobalNaturalezaId] = useState<number | ''>('');
 
@@ -111,7 +112,9 @@ export default function RequerimientoFormDialog({
 
     if (editingRq) {
       setMoneda(editingRq.Moneda || 'Soles');
-      setEstadoRequerimiento(editingRq.Estado_Requerimiento || 'Borrador');
+      setEstadoRequerimiento(
+        editingRq.Estado_Requerimiento === 'Aprobado' ? 'Aprobado' : 'Borrador'
+      );
       setObservacion(editingRq.Observacion || '');
 
       const mappedItems: ItemDraft[] =
@@ -130,25 +133,28 @@ export default function RequerimientoFormDialog({
 
       setItems(mappedItems);
 
-      // Si todos los ítems comparten la misma Especialidad y Naturaleza, pre-carga los valores generales
+      // Activa cada switch general de forma independiente si todos los ítems comparten ese valor
       const firstEsp = mappedItems[0]?.ID_Especialidad ?? '';
       const firstNat = mappedItems[0]?.ID_Naturaleza ?? '';
-      const allSameCategory =
+      const allSameEsp =
         mappedItems.length > 1 &&
         firstEsp !== '' &&
+        mappedItems.every((it) => it.ID_Especialidad === firstEsp);
+      const allSameNat =
+        mappedItems.length > 1 &&
         firstNat !== '' &&
-        mappedItems.every(
-          (it) => it.ID_Especialidad === firstEsp && it.ID_Naturaleza === firstNat
-        );
+        mappedItems.every((it) => it.ID_Naturaleza === firstNat);
 
-      setUseGlobalCategory(allSameCategory);
-      setGlobalEspecialidadId(firstEsp);
-      setGlobalNaturalezaId(firstNat);
+      setUseGlobalEspecialidad(allSameEsp);
+      setUseGlobalNaturaleza(allSameNat);
+      setGlobalEspecialidadId(allSameEsp ? firstEsp : '');
+      setGlobalNaturalezaId(allSameNat ? firstNat : '');
     } else {
       setMoneda('Soles');
       setEstadoRequerimiento('Borrador');
       setObservacion('');
-      setUseGlobalCategory(false);
+      setUseGlobalEspecialidad(false);
+      setUseGlobalNaturaleza(false);
       setGlobalEspecialidadId('');
       setGlobalNaturalezaId('');
       setItems([createEmptyItem()]);
@@ -181,21 +187,21 @@ export default function RequerimientoFormDialog({
 
   const currencySymbol = getCurrencySymbol(moneda);
 
-  const handleToggleGlobalCategory = (checked: boolean) => {
-    setUseGlobalCategory(checked);
+  const handleToggleGlobalEspecialidad = (checked: boolean) => {
+    setUseGlobalEspecialidad(checked);
     if (checked) {
-      // Toma el valor actual de los selectores generales o del primer ítem y lo replica en todos
       const nextEsp = globalEspecialidadId || items[0]?.ID_Especialidad || '';
-      const nextNat = globalNaturalezaId || items[0]?.ID_Naturaleza || '';
       setGlobalEspecialidadId(nextEsp);
+      setItems((prev) => prev.map((it) => ({ ...it, ID_Especialidad: nextEsp })));
+    }
+  };
+
+  const handleToggleGlobalNaturaleza = (checked: boolean) => {
+    setUseGlobalNaturaleza(checked);
+    if (checked) {
+      const nextNat = globalNaturalezaId || items[0]?.ID_Naturaleza || '';
       setGlobalNaturalezaId(nextNat);
-      setItems((prev) =>
-        prev.map((it) => ({
-          ...it,
-          ID_Especialidad: nextEsp,
-          ID_Naturaleza: nextNat,
-        }))
-      );
+      setItems((prev) => prev.map((it) => ({ ...it, ID_Naturaleza: nextNat })));
     }
   };
 
@@ -217,8 +223,8 @@ export default function RequerimientoFormDialog({
     setItems((prev) => [
       ...prev,
       createEmptyItem(
-        useGlobalCategory ? globalEspecialidadId : '',
-        useGlobalCategory ? globalNaturalezaId : ''
+        useGlobalEspecialidad ? globalEspecialidadId : '',
+        useGlobalNaturaleza ? globalNaturalezaId : ''
       ),
     ]);
   };
@@ -241,15 +247,13 @@ export default function RequerimientoFormDialog({
       return;
     }
 
-    if (useGlobalCategory) {
-      if (!globalEspecialidadId) {
-        setFormError('Selecciona la Especialidad general para el requerimiento.');
-        return;
-      }
-      if (!globalNaturalezaId) {
-        setFormError('Selecciona la Naturaleza general para el requerimiento.');
-        return;
-      }
+    if (useGlobalEspecialidad && !globalEspecialidadId) {
+      setFormError('Selecciona la Especialidad general para el requerimiento.');
+      return;
+    }
+    if (useGlobalNaturaleza && !globalNaturalezaId) {
+      setFormError('Selecciona la Naturaleza general para el requerimiento.');
+      return;
     }
 
     const parsedItems: DetalleRequerimientoInput[] = [];
@@ -257,8 +261,8 @@ export default function RequerimientoFormDialog({
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       const itemNum = i + 1;
-      const effectiveEsp = useGlobalCategory ? globalEspecialidadId : it.ID_Especialidad;
-      const effectiveNat = useGlobalCategory ? globalNaturalezaId : it.ID_Naturaleza;
+      const effectiveEsp = useGlobalEspecialidad ? globalEspecialidadId : it.ID_Especialidad;
+      const effectiveNat = useGlobalNaturaleza ? globalNaturalezaId : it.ID_Naturaleza;
 
       if (!effectiveEsp) {
         setFormError(`Ítem #${itemNum}: selecciona una Especialidad.`);
@@ -400,7 +404,7 @@ export default function RequerimientoFormDialog({
                 required
                 sx={styles.components.input}
               >
-                {ESTADOS_REQUERIMIENTO.map((st) => (
+                {ESTADOS_REQUERIMIENTO_FORM.map((st) => (
                   <MenuItem key={st} value={st}>
                     {st}
                   </MenuItem>
@@ -412,14 +416,6 @@ export default function RequerimientoFormDialog({
               <Grid item xs={12}>
                 <Alert severity="warning">
                   Al guardar como <b>Aprobado</b>, el requerimiento quedará bloqueado para edición y disponible para que el Coordinador gestione sus ítems.
-                </Alert>
-              </Grid>
-            )}
-
-            {estadoRequerimiento === 'Rechazado' && (
-              <Grid item xs={12}>
-                <Alert severity="error">
-                  Al guardar como <b>Rechazado</b>, el requerimiento quedará bloqueado definitivamente y no podrá volver a editarse.
                 </Alert>
               </Grid>
             )}
@@ -438,35 +434,39 @@ export default function RequerimientoFormDialog({
               />
             </Grid>
 
-            {/* Control activable/desactivable de Especialidad y Naturaleza general */}
+            {/* Controles independientes para aplicar Especialidad y/o Naturaleza a todo el requerimiento */}
             <Grid item xs={12}>
               <Paper
                 variant="outlined"
                 sx={{
                   p: 2,
                   borderRadius: '12px',
-                  backgroundColor: useGlobalCategory ? '#EFF6FF' : '#F8FAFC',
-                  borderColor: useGlobalCategory ? '#93C5FD' : '#E2E8F0',
+                  backgroundColor:
+                    useGlobalEspecialidad || useGlobalNaturaleza ? '#EFF6FF' : '#F8FAFC',
+                  borderColor:
+                    useGlobalEspecialidad || useGlobalNaturaleza ? '#93C5FD' : '#E2E8F0',
                 }}
               >
-                <FormControlLabel
-                  control={
-                    <Switch
-                      checked={useGlobalCategory}
-                      onChange={(e) => handleToggleGlobalCategory(e.target.checked)}
-                      color="primary"
+                <Grid container spacing={2}>
+                  <Grid item xs={12} md={5}>
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          checked={useGlobalEspecialidad}
+                          onChange={(e) => handleToggleGlobalEspecialidad(e.target.checked)}
+                          color="primary"
+                        />
+                      }
+                      label={
+                        <Typography
+                          variant="body2"
+                          sx={{ fontWeight: 700, color: styles.palette.navy }}
+                        >
+                          Aplicar Especialidad general para todo el requerimiento
+                        </Typography>
+                      }
                     />
-                  }
-                  label={
-                    <Typography variant="body2" sx={{ fontWeight: 700, color: styles.palette.navy }}>
-                      Aplicar Especialidad y Naturaleza general para todo el requerimiento
-                    </Typography>
-                  }
-                />
-
-                {useGlobalCategory && (
-                  <Grid container spacing={2} sx={{ mt: 0.5 }}>
-                    <Grid item xs={12} sm={5}>
+                    {useGlobalEspecialidad && (
                       <TextField
                         select
                         fullWidth
@@ -479,7 +479,7 @@ export default function RequerimientoFormDialog({
                           )
                         }
                         required
-                        sx={{ backgroundColor: '#FFFFFF' }}
+                        sx={{ mt: 1, backgroundColor: '#FFFFFF' }}
                       >
                         {catalogos.especialidades.map((esp) => (
                           <MenuItem key={esp.ID_Especialidad} value={esp.ID_Especialidad}>
@@ -487,8 +487,28 @@ export default function RequerimientoFormDialog({
                           </MenuItem>
                         ))}
                       </TextField>
-                    </Grid>
-                    <Grid item xs={12} sm={7}>
+                    )}
+                  </Grid>
+
+                  <Grid item xs={12} md={7}>
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          checked={useGlobalNaturaleza}
+                          onChange={(e) => handleToggleGlobalNaturaleza(e.target.checked)}
+                          color="primary"
+                        />
+                      }
+                      label={
+                        <Typography
+                          variant="body2"
+                          sx={{ fontWeight: 700, color: styles.palette.navy }}
+                        >
+                          Aplicar Naturaleza general para todo el requerimiento
+                        </Typography>
+                      }
+                    />
+                    {useGlobalNaturaleza && (
                       <Autocomplete
                         size="small"
                         options={catalogos.naturalezas}
@@ -505,13 +525,13 @@ export default function RequerimientoFormDialog({
                             {...params}
                             label="Naturaleza General"
                             required
-                            sx={{ backgroundColor: '#FFFFFF' }}
+                            sx={{ mt: 1, backgroundColor: '#FFFFFF' }}
                           />
                         )}
                       />
-                    </Grid>
+                    )}
                   </Grid>
-                )}
+                </Grid>
               </Paper>
             </Grid>
           </Grid>
@@ -593,57 +613,88 @@ export default function RequerimientoFormDialog({
                   </Box>
 
                   <Grid container spacing={1.5}>
-                    {!useGlobalCategory && (
-                      <>
-                        <Grid item xs={12} sm={4} md={3}>
-                          <TextField
-                            select
-                            fullWidth
-                            size="small"
-                            label="Especialidad"
-                            value={item.ID_Especialidad}
-                            onChange={(e) =>
-                              handleItemChange(idx, { ID_Especialidad: Number(e.target.value) })
-                            }
-                            required
-                            sx={{ backgroundColor: '#FFFFFF' }}
-                          >
-                            {catalogos.especialidades.map((esp) => (
-                              <MenuItem key={esp.ID_Especialidad} value={esp.ID_Especialidad}>
-                                {esp.Nombre}
-                              </MenuItem>
-                            ))}
-                          </TextField>
-                        </Grid>
-
-                        <Grid item xs={12} sm={8} md={5}>
-                          <Autocomplete
-                            size="small"
-                            options={catalogos.naturalezas}
-                            value={selectedNaturaleza}
-                            onChange={(_e, newVal) =>
-                              handleItemChange(idx, {
-                                ID_Naturaleza: newVal ? newVal.ID_Naturaleza : '',
-                              })
-                            }
-                            getOptionLabel={(opt) => opt.Nombre}
-                            isOptionEqualToValue={(opt, val) =>
-                              opt.ID_Naturaleza === val.ID_Naturaleza
-                            }
-                            renderInput={(params) => (
-                              <TextField
-                                {...params}
-                                label="Naturaleza"
-                                required
-                                sx={{ backgroundColor: '#FFFFFF' }}
-                              />
-                            )}
-                          />
-                        </Grid>
-                      </>
+                    {!useGlobalEspecialidad && (
+                      <Grid
+                        item
+                        xs={12}
+                        sm={useGlobalNaturaleza ? 5 : 4}
+                        md={useGlobalNaturaleza ? 5 : 3}
+                      >
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Especialidad"
+                          value={item.ID_Especialidad}
+                          onChange={(e) =>
+                            handleItemChange(idx, { ID_Especialidad: Number(e.target.value) })
+                          }
+                          required
+                          sx={{ backgroundColor: '#FFFFFF' }}
+                        >
+                          {catalogos.especialidades.map((esp) => (
+                            <MenuItem key={esp.ID_Especialidad} value={esp.ID_Especialidad}>
+                              {esp.Nombre}
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </Grid>
                     )}
 
-                    <Grid item xs={12} sm={useGlobalCategory ? 12 : 4} md={useGlobalCategory ? 5 : 4}>
+                    {!useGlobalNaturaleza && (
+                      <Grid
+                        item
+                        xs={12}
+                        sm={useGlobalEspecialidad ? 6 : 8}
+                        md={useGlobalEspecialidad ? 6 : 5}
+                      >
+                        <Autocomplete
+                          size="small"
+                          options={catalogos.naturalezas}
+                          value={selectedNaturaleza}
+                          onChange={(_e, newVal) =>
+                            handleItemChange(idx, {
+                              ID_Naturaleza: newVal ? newVal.ID_Naturaleza : '',
+                            })
+                          }
+                          getOptionLabel={(opt) => opt.Nombre}
+                          isOptionEqualToValue={(opt, val) =>
+                            opt.ID_Naturaleza === val.ID_Naturaleza
+                          }
+                          renderInput={(params) => (
+                            <TextField
+                              {...params}
+                              label="Naturaleza"
+                              required
+                              sx={{ backgroundColor: '#FFFFFF' }}
+                            />
+                          )}
+                        />
+                      </Grid>
+                    )}
+
+                    <Grid
+                      item
+                      xs={12}
+                      sm={
+                        useGlobalEspecialidad && useGlobalNaturaleza
+                          ? 12
+                          : useGlobalEspecialidad
+                          ? 6
+                          : useGlobalNaturaleza
+                          ? 7
+                          : 4
+                      }
+                      md={
+                        useGlobalEspecialidad && useGlobalNaturaleza
+                          ? 5
+                          : useGlobalEspecialidad
+                          ? 6
+                          : useGlobalNaturaleza
+                          ? 7
+                          : 4
+                      }
+                    >
                       <Autocomplete
                         size="small"
                         options={proveedores}
@@ -691,7 +742,11 @@ export default function RequerimientoFormDialog({
                       />
                     </Grid>
 
-                    <Grid item xs={12} md={useGlobalCategory ? 7 : 6}>
+                    <Grid
+                      item
+                      xs={12}
+                      md={useGlobalEspecialidad && useGlobalNaturaleza ? 7 : 6}
+                    >
                       <TextField
                         fullWidth
                         size="small"
@@ -704,7 +759,11 @@ export default function RequerimientoFormDialog({
                       />
                     </Grid>
 
-                    <Grid item xs={4} md={useGlobalCategory ? 4 : 2}>
+                    <Grid
+                      item
+                      xs={4}
+                      md={useGlobalEspecialidad && useGlobalNaturaleza ? 4 : 2}
+                    >
                       <TextField
                         select
                         fullWidth
@@ -725,7 +784,11 @@ export default function RequerimientoFormDialog({
                       </TextField>
                     </Grid>
 
-                    <Grid item xs={4} md={useGlobalCategory ? 4 : 2}>
+                    <Grid
+                      item
+                      xs={4}
+                      md={useGlobalEspecialidad && useGlobalNaturaleza ? 4 : 2}
+                    >
                       <TextField
                         fullWidth
                         size="small"
@@ -739,7 +802,11 @@ export default function RequerimientoFormDialog({
                       />
                     </Grid>
 
-                    <Grid item xs={4} md={useGlobalCategory ? 4 : 2}>
+                    <Grid
+                      item
+                      xs={4}
+                      md={useGlobalEspecialidad && useGlobalNaturaleza ? 4 : 2}
+                    >
                       <TextField
                         fullWidth
                         size="small"

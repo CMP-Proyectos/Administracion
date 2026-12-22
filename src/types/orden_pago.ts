@@ -33,6 +33,11 @@ export interface DetalleOrdenPago {
   Precio_Unitario: number;
   Total: number;
   Supera_Metrado?: boolean;
+  Supera_Precio_Unitario?: boolean;
+  Alerta_Metrado_Validada?: boolean;
+  Alerta_Precio_Validada?: boolean;
+  ID_Usuario_Validacion_Alerta?: string | null;
+  Fecha_Validacion_Alerta?: string | null;
   // Relaciones expandidas
   Detalle_Requerimiento?: DetalleRequerimiento & {
     Requerimiento?: {
@@ -69,6 +74,7 @@ export interface OrdenPago {
 export interface OrdenPagoItemInput {
   ID_DetalleRequerimiento: number;
   Cantidad: number;
+  Precio_Unitario?: number;
 }
 
 export interface OrdenPagoFormInput {

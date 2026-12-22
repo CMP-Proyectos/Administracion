@@ -3,7 +3,7 @@ import { MONEDAS, MonedaSistema } from '@/constants/monedas';
 
 export type MonedaRequerimiento = MonedaSistema;
 
-export type EstadoRequerimiento = 'Borrador' | 'Aprobado' | 'Rechazado';
+export type EstadoRequerimiento = 'Borrador' | 'Aprobado' | 'Eliminado';
 
 export type EstadoCoordinador =
   | 'Pendiente'
@@ -17,7 +17,13 @@ export const MONEDAS_REQUERIMIENTO: readonly MonedaRequerimiento[] = MONEDAS;
 export const ESTADOS_REQUERIMIENTO: EstadoRequerimiento[] = [
   'Borrador',
   'Aprobado',
-  'Rechazado',
+  'Eliminado',
+];
+
+// Estados seleccionables al crear o editar un requerimiento
+export const ESTADOS_REQUERIMIENTO_FORM: EstadoRequerimiento[] = [
+  'Borrador',
+  'Aprobado',
 ];
 
 export const ESTADOS_COORDINADOR: EstadoCoordinador[] = [
@@ -73,12 +79,29 @@ export interface DetalleRequerimiento {
   // Trazabilidad acumulada desde Órdenes de Pago activas (no canceladas)
   OP_Ids?: number[];
   Cantidad_OP_Acumulada?: number;
+  Precio_Unitario_OP?: number | null;
   Supera_Metrado?: boolean;
+  Supera_Precio_Unitario?: boolean;
+  // Alertas aún pendientes de validación por el administrador
+  Alerta_Metrado_Pendiente?: boolean;
+  Alerta_Precio_Pendiente?: boolean;
+  Detalle_OP_Ids_Metrado_Pendiente?: number[];
+  Detalle_OP_Ids_Precio_Pendiente?: number[];
   // Relaciones expandidas
   Especialidad?: CatalogoEspecialidad;
   Naturaleza?: CatalogoNaturaleza;
   Unidad?: CatalogoUnidad;
   Proveedor?: Proveedor;
+}
+
+export interface RequerimientoAccion {
+  ID_Accion?: number;
+  ID_Requerimiento: number;
+  ID_Usuario: string;
+  Accion: string;
+  Fecha: string;
+  // Nombre completo resuelto desde Detalle_Usuario
+  Usuario_Nombre?: string;
 }
 
 export interface Requerimiento {
@@ -93,6 +116,9 @@ export interface Requerimiento {
   // Datos calculados / enriquecidos
   Solicitante?: string;
   Detalle_Requerimiento?: DetalleRequerimiento[];
+  Requerimiento_Acciones?: RequerimientoAccion[];
+  Ultima_Aprobacion?: { usuario: string; fecha: string } | null;
+  Ultima_Eliminacion?: { usuario: string; fecha: string } | null;
 }
 
 export interface DetalleRequerimientoInput {

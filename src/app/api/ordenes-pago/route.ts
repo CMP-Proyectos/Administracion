@@ -106,6 +106,7 @@ export async function POST(request: Request) {
       orden: newOrden,
       fileUrl,
       metradoAlerts: prepared.metradoAlerts,
+      precioAlerts: prepared.precioAlerts,
     });
   } catch (error: any) {
     console.error('Error en POST /api/ordenes-pago:', error);

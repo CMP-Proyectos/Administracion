@@ -49,26 +49,50 @@ interface AuthContextType {
   getRequerimientoRole: (projectId: number) => RequerimientoProjectRole;
 }
 
-// Normaliza valores de metadata (número, texto o arreglo) a una lista de IDs de proyecto válidos
-function parseProjectIds(value: unknown): number[] {
-  if (value === null || value === undefined || value === false || value === '') {
-    return [];
-  }
-  if (Array.isArray(value)) {
-    return value
-      .map((item) => Number(item))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-  if (typeof value === 'number') {
-    return Number.isInteger(value) && value > 0 ? [value] : [];
-  }
-  if (typeof value === 'string') {
-    return value
-      .split(',')
-      .map((part) => Number(part.trim()))
-      .filter((id) => Number.isInteger(id) && id > 0);
-  }
-  return [];
+// Normaliza flags booleanos de metadata (admite boolean o texto 'true'/'false')
+function parseBooleanFlag(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string') return value.trim().toLowerCase() === 'true';
+  return false;
+}
+
+// Normaliza valores de metadata por ID de proyecto (número, arreglo o texto de IDs; ignora booleanos)
+function parseProjectIdsFromValues(values: unknown[]): number[] {
+  const idSet = new Set<number>();
+
+  const processValue = (value: unknown) => {
+    if (value === null || value === undefined || typeof value === 'boolean' || value === '') {
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item) => processValue(item));
+      return;
+    }
+    if (typeof value === 'number') {
+      if (Number.isInteger(value) && value > 0) {
+        idSet.add(value);
+      }
+      return;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return;
+      const cleaned = trimmed.replace(/^\[|\]$/g, '');
+      cleaned.split(',').forEach((part) => {
+        const raw = part.trim().replace(/^["']|["']$/g, '');
+        if (/^[0-9]+$/.test(raw)) {
+          const num = Number(raw);
+          if (Number.isInteger(num) && num > 0) {
+            idSet.add(num);
+          }
+        }
+      });
+    }
+  };
+
+  values.forEach(processValue);
+
+  return Array.from(idSet);
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -166,9 +190,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        let resolvedSession = currentSession;
+
+        // Refresca el token al cargar para reflejar cambios recientes en auth.users.raw_app_meta_data (tanto en UI como en RLS)
+        if (currentSession?.refresh_token) {
+          const { data: refreshedData, error: refreshErr } = await supabase.auth.refreshSession();
+          if (!refreshErr && refreshedData.session) {
+            resolvedSession = refreshedData.session;
+          }
+        }
+
         if (isMounted) {
-          setSession(currentSession);
-          setUser(currentSession?.user ?? null);
+          setSession(resolvedSession);
+          setUser(resolvedSession?.user ?? null);
         }
       } catch (err) {
         console.warn('Fallo inesperado al inicializar la sesión; limpiando sesión local:', err);
@@ -188,7 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     initializeSession();
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (_event, nextSession) => {
+      (event, nextSession) => {
+        // Evita que la sesión en caché local cierre la carga antes de terminar refreshSession()
+        if (event === 'INITIAL_SESSION') return;
         if (!isMounted) return;
         setSession(nextSession);
         setUser(nextSession?.user ?? null);
@@ -233,27 +269,36 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const appMeta = (user?.app_metadata || {}) as Record<string, any>;
   const userMeta = (user?.user_metadata || {}) as Record<string, any>;
 
-  const isAdminGeneral = Boolean(
-    appMeta.administracion_general ?? userMeta.administracion_general ?? false
+  const isAdminGeneral = parseBooleanFlag(
+    appMeta.administracion_general ?? userMeta.administracion_general
   );
 
-  const adminRequerimientoProjects = parseProjectIds(
-    appMeta.administracion_requerimiento ?? userMeta.administracion_requerimiento
-  );
-  const coordinadorRequerimientoProjects = parseProjectIds(
-    appMeta.coordinador_requerimiento ?? userMeta.coordinador_requerimiento
-  );
+  // Acepta claves en singular y plural tanto en app_metadata como en user_metadata, estrictamente por ID de proyecto
+  const adminRequerimientoProjects = parseProjectIdsFromValues([
+    appMeta.administracion_requerimiento,
+    appMeta.administracion_requerimientos,
+    userMeta.administracion_requerimiento,
+    userMeta.administracion_requerimientos,
+  ]);
+  const coordinadorRequerimientoProjects = parseProjectIdsFromValues([
+    appMeta.coordinador_requerimiento,
+    appMeta.coordinador_requerimientos,
+    userMeta.coordinador_requerimiento,
+    userMeta.coordinador_requerimientos,
+  ]);
   const hasAnyRequerimientoRole =
     adminRequerimientoProjects.length > 0 || coordinadorRequerimientoProjects.length > 0;
 
   // administracion_requerimiento y coordinador_requerimiento también tienen acceso a Logística de Provincias (Obra)
   const permissions: UserPermissions = {
     administracion_general: isAdminGeneral,
-    administracion: isAdminGeneral || Boolean(appMeta.administracion ?? userMeta.administracion ?? false),
-    logistica_lima: isAdminGeneral || Boolean(appMeta.logistica_lima ?? userMeta.logistica_lima ?? false),
+    administracion:
+      isAdminGeneral || parseBooleanFlag(appMeta.administracion ?? userMeta.administracion),
+    logistica_lima:
+      isAdminGeneral || parseBooleanFlag(appMeta.logistica_lima ?? userMeta.logistica_lima),
     logistica_provincias:
       isAdminGeneral ||
-      Boolean(appMeta.logistica_provincias ?? userMeta.logistica_provincias ?? false) ||
+      parseBooleanFlag(appMeta.logistica_provincias ?? userMeta.logistica_provincias) ||
       hasAnyRequerimientoRole,
     administracion_requerimiento: adminRequerimientoProjects,
     coordinador_requerimiento: coordinadorRequerimientoProjects,

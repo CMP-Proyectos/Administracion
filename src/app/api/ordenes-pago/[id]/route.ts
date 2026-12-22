@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getRequestSupabaseClient } from '@/lib/supabase';
 import {
+  ExistingOpDetalleValidation,
   prepararDatosOrdenPago,
   buildDetalleOrdenPagoPayload,
   generarYSubirExcelOrdenPago,
@@ -32,7 +33,9 @@ export async function PUT(
     const supabase = getRequestSupabaseClient(request);
     const { data: existingOp, error: fetchErr } = await supabase
       .from('Orden_Pago')
-      .select('*, Detalle_OrdenPago(ID_DetalleRequerimiento)')
+      .select(
+        '*, Detalle_OrdenPago(ID_DetalleRequerimiento, Cantidad, Precio_Unitario, Alerta_Metrado_Validada, Alerta_Precio_Validada, ID_Usuario_Validacion_Alerta, Fecha_Validacion_Alerta)'
+      )
       .eq('ID_OrdenPago', idOrdenPago)
       .single();
 
@@ -43,6 +46,21 @@ export async function PUT(
     const previousItemIds: number[] = (existingOp.Detalle_OrdenPago || [])
       .map((d: any) => Number(d.ID_DetalleRequerimiento))
       .filter((id: number) => id > 0);
+
+    const existingValidationMap = new Map<number, ExistingOpDetalleValidation>();
+    (existingOp.Detalle_OrdenPago || []).forEach((d: any) => {
+      const detId = Number(d.ID_DetalleRequerimiento);
+      if (detId > 0) {
+        existingValidationMap.set(detId, {
+          Cantidad: Number(d.Cantidad) || 0,
+          Precio_Unitario: Number(d.Precio_Unitario) || 0,
+          Alerta_Metrado_Validada: Boolean(d.Alerta_Metrado_Validada),
+          Alerta_Precio_Validada: Boolean(d.Alerta_Precio_Validada),
+          ID_Usuario_Validacion_Alerta: d.ID_Usuario_Validacion_Alerta || null,
+          Fecha_Validacion_Alerta: d.Fecha_Validacion_Alerta || null,
+        });
+      }
+    });
 
     const body = await request.json();
     const projectId = Number(body.ID_Proyecto || existingOp.ID_Proyecto);
@@ -58,7 +76,9 @@ export async function PUT(
       existingOp.ID_Coordinador,
       moneda,
       rawItems,
-      idOrdenPago
+      idOrdenPago,
+      existingValidationMap,
+      { skipActiveOpConflictCheck: estado === 'Cancelada' }
     );
 
     const { data: updatedOrden, error: updateError } = await supabase
@@ -125,6 +145,7 @@ export async function PUT(
       orden: updatedOrden,
       fileUrl,
       metradoAlerts: prepared.metradoAlerts,
+      precioAlerts: prepared.precioAlerts,
     });
   } catch (error: any) {
     console.error('Error en PUT /api/ordenes-pago/[id]:', error);
@@ -156,13 +177,48 @@ export async function PATCH(
 
     const { data: existingOp, error: fetchErr } = await supabase
       .from('Orden_Pago')
-      .select('*, Detalle_OrdenPago(ID_DetalleRequerimiento, Cantidad)')
+      .select(
+        '*, Detalle_OrdenPago(ID_DetalleRequerimiento, Cantidad, Precio_Unitario, Alerta_Metrado_Validada, Alerta_Precio_Validada, ID_Usuario_Validacion_Alerta, Fecha_Validacion_Alerta)'
+      )
       .eq('ID_OrdenPago', idOrdenPago)
       .single();
 
     if (fetchErr || !existingOp) {
       return NextResponse.json({ error: 'Orden de Pago no encontrada.' }, { status: 404 });
     }
+
+    const rawItems: OrdenPagoItemInput[] = (existingOp.Detalle_OrdenPago || []).map((d: any) => ({
+      ID_DetalleRequerimiento: Number(d.ID_DetalleRequerimiento),
+      Cantidad: Number(d.Cantidad),
+      Precio_Unitario: Number(d.Precio_Unitario),
+    }));
+
+    const existingValidationMap = new Map<number, ExistingOpDetalleValidation>();
+    (existingOp.Detalle_OrdenPago || []).forEach((d: any) => {
+      const detId = Number(d.ID_DetalleRequerimiento);
+      if (detId > 0) {
+        existingValidationMap.set(detId, {
+          Cantidad: Number(d.Cantidad) || 0,
+          Precio_Unitario: Number(d.Precio_Unitario) || 0,
+          Alerta_Metrado_Validada: Boolean(d.Alerta_Metrado_Validada),
+          Alerta_Precio_Validada: Boolean(d.Alerta_Precio_Validada),
+          ID_Usuario_Validacion_Alerta: d.ID_Usuario_Validacion_Alerta || null,
+          Fecha_Validacion_Alerta: d.Fecha_Validacion_Alerta || null,
+        });
+      }
+    });
+
+    // Valida conflictos con otras OPs activas antes de reactivar y preserva el Precio_Unitario guardado en la OP
+    const prepared = await prepararDatosOrdenPago(
+      supabase,
+      Number(existingOp.ID_Proyecto),
+      existingOp.ID_Coordinador,
+      normalizeMoneda(existingOp.Moneda),
+      rawItems,
+      idOrdenPago,
+      existingValidationMap,
+      { skipActiveOpConflictCheck: nextEstado === 'Cancelada' }
+    );
 
     const { data: updatedOp, error: updErr } = await supabase
       .from('Orden_Pago')
@@ -175,26 +231,12 @@ export async function PATCH(
       throw new Error('Error actualizando el estado de la OP: ' + updErr.message);
     }
 
-    const rawItems: OrdenPagoItemInput[] = (existingOp.Detalle_OrdenPago || []).map((d: any) => ({
-      ID_DetalleRequerimiento: Number(d.ID_DetalleRequerimiento),
-      Cantidad: Number(d.Cantidad),
-    }));
-
     await sincronizarEstadosItemsRequerimiento(
       supabase,
       rawItems.map((it) => it.ID_DetalleRequerimiento)
     );
 
-    // Regenera el Excel para que refleje el nuevo Estado en la celda K6 y el código del encabezado
-    const prepared = await prepararDatosOrdenPago(
-      supabase,
-      Number(existingOp.ID_Proyecto),
-      existingOp.ID_Coordinador,
-      normalizeMoneda(existingOp.Moneda),
-      rawItems,
-      idOrdenPago
-    );
-
+    // Regenera el Excel para que refleje el nuevo Estado en la celda K6 y conserve los precios unitarios de la OP
     await eliminarArchivosOrdenPago(supabase, idOrdenPago);
     const fileUrl = await generarYSubirExcelOrdenPago(
       supabase,
