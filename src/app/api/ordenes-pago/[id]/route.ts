@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getRequestSupabaseClient } from '@/lib/supabase';
+import { removeFromUserAssetsByUrl } from '@/lib/storageHelper';
 import {
   ExistingOpDetalleValidation,
   prepararDatosOrdenPago,
@@ -69,6 +70,20 @@ export async function PUT(
     const prioridad: PrioridadOrdenPago = body.Prioridad || existingOp.Prioridad || 'Programable';
     const estado: EstadoOrdenPago = body.Estado || existingOp.Estado || 'Por Pagar';
     const observacion = typeof body.Observacion === 'string' ? body.Observacion.trim() : null;
+    // Conserva el voucher previo si no se envía uno nuevo o al cambiar de estado
+    const nextVoucherUrl =
+      body.Voucher_URL !== undefined
+        ? typeof body.Voucher_URL === 'string' && body.Voucher_URL.trim()
+          ? body.Voucher_URL.trim()
+          : null
+        : existingOp.Voucher_URL || null;
+
+    if (estado === 'Pagada' && !nextVoucherUrl) {
+      return NextResponse.json(
+        { error: 'Para marcar una Orden de Pago como Pagada es obligatorio subir la foto del recibo/voucher.' },
+        { status: 400 }
+      );
+    }
 
     const prepared = await prepararDatosOrdenPago(
       supabase,
@@ -93,6 +108,7 @@ export async function PUT(
         Req_Obra: prepared.reqObra,
         Solicitante: prepared.solicitante,
         Observacion: observacion || null,
+        Voucher_URL: nextVoucherUrl,
       })
       .eq('ID_OrdenPago', idOrdenPago)
       .select()
@@ -100,6 +116,14 @@ export async function PUT(
 
     if (updateError) {
       throw new Error('Error actualizando la Orden de Pago: ' + updateError.message);
+    }
+
+    if (
+      existingOp.Voucher_URL &&
+      nextVoucherUrl &&
+      existingOp.Voucher_URL !== nextVoucherUrl
+    ) {
+      await removeFromUserAssetsByUrl(existingOp.Voucher_URL, supabase);
     }
 
     const { error: delDetErr } = await supabase
@@ -169,6 +193,52 @@ export async function PATCH(
 
     const supabase = getRequestSupabaseClient(request);
     const body = await request.json();
+    const hasEstado =
+      body.Estado !== undefined && body.Estado !== null && body.Estado !== '';
+    const hasVoucherInput = typeof body.Voucher_URL === 'string';
+
+    // Caso 1: reemplazo únicamente del voucher (sin regenerar Excel)
+    if (!hasEstado && hasVoucherInput) {
+      const nextVoucherUrl = body.Voucher_URL.trim();
+      if (!nextVoucherUrl) {
+        return NextResponse.json(
+          { error: 'La URL del voucher no puede estar vacía.' },
+          { status: 400 }
+        );
+      }
+
+      const { data: currentOp, error: currentErr } = await supabase
+        .from('Orden_Pago')
+        .select('ID_OrdenPago, Voucher_URL')
+        .eq('ID_OrdenPago', idOrdenPago)
+        .single();
+
+      if (currentErr || !currentOp) {
+        return NextResponse.json({ error: 'Orden de Pago no encontrada.' }, { status: 404 });
+      }
+
+      const { data: updatedOp, error: updVoucherErr } = await supabase
+        .from('Orden_Pago')
+        .update({ Voucher_URL: nextVoucherUrl })
+        .eq('ID_OrdenPago', idOrdenPago)
+        .select()
+        .single();
+
+      if (updVoucherErr) {
+        throw new Error('Error actualizando el voucher de la OP: ' + updVoucherErr.message);
+      }
+
+      if (currentOp.Voucher_URL && currentOp.Voucher_URL !== nextVoucherUrl) {
+        await removeFromUserAssetsByUrl(currentOp.Voucher_URL, supabase);
+      }
+
+      return NextResponse.json({
+        success: true,
+        orden: updatedOp,
+      });
+    }
+
+    // Caso 2: cambio de estado de la OP (opcionalmente adjuntando/reemplazando voucher)
     const nextEstado = body.Estado as EstadoOrdenPago;
 
     if (!['Por Pagar', 'Pagada', 'Cancelada'].includes(nextEstado)) {
@@ -185,6 +255,19 @@ export async function PATCH(
 
     if (fetchErr || !existingOp) {
       return NextResponse.json({ error: 'Orden de Pago no encontrada.' }, { status: 404 });
+    }
+
+    // Conserva el voucher previo si no se envía uno nuevo al cambiar de estado
+    const nextVoucherUrl =
+      hasVoucherInput && body.Voucher_URL.trim()
+        ? body.Voucher_URL.trim()
+        : existingOp.Voucher_URL || null;
+
+    if (nextEstado === 'Pagada' && !nextVoucherUrl) {
+      return NextResponse.json(
+        { error: 'Para marcar una Orden de Pago como Pagada es obligatorio subir la foto del recibo/voucher.' },
+        { status: 400 }
+      );
     }
 
     const rawItems: OrdenPagoItemInput[] = (existingOp.Detalle_OrdenPago || []).map((d: any) => ({
@@ -222,13 +305,21 @@ export async function PATCH(
 
     const { data: updatedOp, error: updErr } = await supabase
       .from('Orden_Pago')
-      .update({ Estado: nextEstado })
+      .update({ Estado: nextEstado, Voucher_URL: nextVoucherUrl })
       .eq('ID_OrdenPago', idOrdenPago)
       .select()
       .single();
 
     if (updErr) {
       throw new Error('Error actualizando el estado de la OP: ' + updErr.message);
+    }
+
+    if (
+      existingOp.Voucher_URL &&
+      nextVoucherUrl &&
+      existingOp.Voucher_URL !== nextVoucherUrl
+    ) {
+      await removeFromUserAssetsByUrl(existingOp.Voucher_URL, supabase);
     }
 
     await sincronizarEstadosItemsRequerimiento(
@@ -280,7 +371,7 @@ export async function DELETE(
 
     const { data: existingOp } = await supabase
       .from('Orden_Pago')
-      .select('Detalle_OrdenPago(ID_DetalleRequerimiento)')
+      .select('Voucher_URL, Detalle_OrdenPago(ID_DetalleRequerimiento)')
       .eq('ID_OrdenPago', idOrdenPago)
       .maybeSingle();
 
@@ -289,6 +380,9 @@ export async function DELETE(
       .filter((id: number) => id > 0);
 
     await eliminarArchivosOrdenPago(supabase, idOrdenPago);
+    if (existingOp?.Voucher_URL) {
+      await removeFromUserAssetsByUrl(existingOp.Voucher_URL, supabase);
+    }
 
     const { error: deleteErr } = await supabase
       .from('Orden_Pago')

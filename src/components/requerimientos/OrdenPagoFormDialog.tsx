@@ -29,6 +29,7 @@ import CloseIcon from '@mui/icons-material/Close';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import PlaylistAddIcon from '@mui/icons-material/PlaylistAdd';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 
 import {
   ESTADOS_ORDEN_PAGO,
@@ -46,6 +47,7 @@ import {
   getCurrencySymbol,
   normalizeMoneda,
 } from '@/constants/monedas';
+import { isImageFile } from '@/lib/storageHelper';
 import { styles } from '@/theme/styles';
 
 export interface SelectableRqItem {
@@ -83,7 +85,11 @@ interface OrdenPagoFormDialogProps {
   editingOp: OrdenPago | null;
   saving: boolean;
   onClose: () => void;
-  onSave: (input: OrdenPagoFormInput, editingId?: number) => Promise<void>;
+  onSave: (
+    input: OrdenPagoFormInput,
+    editingId?: number,
+    voucherFile?: File | null
+  ) => Promise<void>;
 }
 
 export default function OrdenPagoFormDialog({
@@ -109,6 +115,22 @@ export default function OrdenPagoFormDialog({
   const [bulkRqNumber, setBulkRqNumber] = useState<string>('ALL');
   const [bulkEspecialidad, setBulkEspecialidad] = useState<string>('ALL');
   const [bulkNaturaleza, setBulkNaturaleza] = useState<string>('ALL');
+
+  // Foto de recibo/voucher (obligatoria si el estado es 'Pagada')
+  const [voucherFile, setVoucherFile] = useState<File | null>(null);
+  const [voucherPreviewUrl, setVoucherPreviewUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!voucherFile) {
+      setVoucherPreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(voucherFile);
+    setVoucherPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [voucherFile]);
 
   // Construye el catálogo de ítems seleccionables a partir de requerimientos Aprobados del proyecto
   const allSelectableItems = useMemo<SelectableRqItem[]>(() => {
@@ -179,6 +201,7 @@ export default function OrdenPagoFormDialog({
     setBulkRqNumber('ALL');
     setBulkEspecialidad('ALL');
     setBulkNaturaleza('ALL');
+    setVoucherFile(null);
 
     if (editingOp) {
       setMoneda(normalizeMoneda(editingOp.Moneda));
@@ -422,17 +445,25 @@ export default function OrdenPagoFormDialog({
       });
     }
 
+    if (estado === 'Pagada' && !voucherFile && !editingOp?.Voucher_URL) {
+      setFormError(
+        'Para guardar la Orden de Pago como Pagada es obligatorio subir la foto del recibo/voucher.'
+      );
+      return;
+    }
+
     const payload: OrdenPagoFormInput = {
       ID_Proyecto: projectId,
       Moneda: moneda,
       Prioridad: prioridad,
       Estado: estado,
       Observacion: observacion.trim() || null,
+      Voucher_URL: editingOp?.Voucher_URL ?? null,
       items: parsedItems,
     };
 
     try {
-      await onSave(payload, editingOp?.ID_OrdenPago);
+      await onSave(payload, editingOp?.ID_OrdenPago, voucherFile);
     } catch (err: any) {
       const detail = err?.response?.data?.error || err?.message || 'Error guardando la Orden de Pago.';
       setFormError(detail);
@@ -558,6 +589,102 @@ export default function OrdenPagoFormDialog({
                 sx={styles.components.input}
               />
             </Grid>
+
+            {(estado === 'Pagada' || Boolean(editingOp?.Voucher_URL)) && (
+              <Grid item xs={12}>
+                <Paper
+                  variant="outlined"
+                  sx={{
+                    p: 2,
+                    borderRadius: '12px',
+                    backgroundColor: estado === 'Pagada' ? '#F0FDF4' : '#F8FAFC',
+                    borderColor: estado === 'Pagada' ? '#86EFAC' : '#E2E8F0',
+                  }}
+                >
+                  <Stack
+                    direction={{ xs: 'column', sm: 'row' }}
+                    spacing={2}
+                    alignItems={{ xs: 'flex-start', sm: 'center' }}
+                    justifyContent="space-between"
+                  >
+                    <Box>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, color: styles.palette.navy }}>
+                        Foto del recibo / voucher de pago{' '}
+                        {estado === 'Pagada' ? '(obligatorio)' : '(conservado)'}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        Solo archivos de imagen (JPG, PNG, WEBP, etc.). Se conservará si cambias el estado de la OP.
+                      </Typography>
+                      {voucherFile && (
+                        <Typography variant="caption" color="success.main" display="block" sx={{ mt: 0.5 }}>
+                          Nueva imagen seleccionada: <b>{voucherFile.name}</b>
+                        </Typography>
+                      )}
+                      {!voucherFile && editingOp?.Voucher_URL && (
+                        <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+                          Esta OP ya tiene un voucher adjunto (puedes conservarlo o subir una nueva foto para reemplazarlo).
+                        </Typography>
+                      )}
+                    </Box>
+
+                    <Stack direction="row" spacing={1.5} alignItems="center">
+                      {(voucherPreviewUrl || editingOp?.Voucher_URL) && (
+                        <Box
+                          component="img"
+                          src={voucherPreviewUrl || editingOp?.Voucher_URL || ''}
+                          alt="Vista previa de voucher"
+                          sx={{
+                            width: 64,
+                            height: 64,
+                            objectFit: 'cover',
+                            borderRadius: '8px',
+                            border: '1px solid #CBD5E1',
+                          }}
+                        />
+                      )}
+                      <Button
+                        component="label"
+                        variant="outlined"
+                        size="small"
+                        startIcon={<CloudUploadIcon />}
+                        disabled={saving}
+                        sx={styles.components.buttonSecondary}
+                      >
+                        {voucherFile || editingOp?.Voucher_URL ? 'Cambiar foto' : 'Subir foto'}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          hidden
+                          onChange={(e) => {
+                            const selected = e.target.files?.[0] || null;
+                            e.target.value = '';
+                            if (!selected) return;
+                            if (!isImageFile(selected)) {
+                              setFormError(
+                                'El voucher debe ser un archivo de imagen (JPG, PNG, WEBP, etc.).'
+                              );
+                              return;
+                            }
+                            setFormError(null);
+                            setVoucherFile(selected);
+                          }}
+                        />
+                      </Button>
+                      {voucherFile && (
+                        <Button
+                          size="small"
+                          color="error"
+                          onClick={() => setVoucherFile(null)}
+                          disabled={saving}
+                        >
+                          Quitar
+                        </Button>
+                      )}
+                    </Stack>
+                  </Stack>
+                </Paper>
+              </Grid>
+            )}
           </Grid>
 
           {/* Resumen calculado automáticamente de los ítems */}

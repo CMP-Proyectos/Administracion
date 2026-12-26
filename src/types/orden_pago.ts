@@ -65,6 +65,7 @@ export interface OrdenPago {
   Frente?: string | null;
   Localidad?: string | null;
   Observacion?: string | null;
+  Voucher_URL?: string | null;
   // Relaciones y campos enriquecidos
   Coordinador?: string;
   Detalle_OrdenPago?: DetalleOrdenPago[];
@@ -83,5 +84,6 @@ export interface OrdenPagoFormInput {
   Prioridad: PrioridadOrdenPago;
   Estado: EstadoOrdenPago;
   Observacion?: string | null;
+  Voucher_URL?: string | null;
   items: OrdenPagoItemInput[];
 }

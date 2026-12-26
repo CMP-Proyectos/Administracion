@@ -366,7 +366,7 @@ export default function ProyectoDetalleScreen({ params }: PageProps) {
             <AssignmentIcon />
           </Box>
           <Typography variant="h6" sx={styles.inline.s167}>
-            Requerimientos
+            Gestión de Requerimientos
           </Typography>
         </Box>
 
@@ -381,7 +381,7 @@ export default function ProyectoDetalleScreen({ params }: PageProps) {
               <NoteAddIcon sx={styles.inline.reqIconAccent} />
               <Box>
                 <Typography variant="subtitle2" sx={styles.inline.s293}>
-                  Generar Requerimiento
+                  Requerimientos
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   Solicitud y gestión de requerimientos del proyecto

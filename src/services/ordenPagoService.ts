@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { supabase } from '@/lib/supabase';
 import { getUserFullNamesMap } from '@/lib/userProfileHelper';
+import { getFileExtension, isImageFile, uploadToUserAssets } from '@/lib/storageHelper';
 import {
   EstadoOrdenPago,
   OrdenPago,
@@ -59,7 +60,20 @@ export const ordenPagoService = {
     }));
   },
 
-  create: async (input: OrdenPagoFormInput) => {
+  uploadVoucher: async (file: File, idOrdenPago: number): Promise<string> => {
+    if (!isImageFile(file)) {
+      throw new Error('El voucher debe ser un archivo de imagen (JPG, PNG, WEBP, etc.).');
+    }
+    const ext = getFileExtension(file.name, 'jpg').toLowerCase();
+    // Ruta solicitada: carpeta Orden_Pago_Recibos con formato Orden_Pago_Recibos_<ID>_<timestamp>.<ext>
+    const filePath = `Orden_Pago_Recibos/Orden_Pago_Recibos_${idOrdenPago}_${Date.now()}.${ext}`;
+    return uploadToUserAssets(filePath, file, {
+      contentType: file.type || 'image/jpeg',
+      upsert: false,
+    });
+  },
+
+  create: async (input: OrdenPagoFormInput & { skipExcel?: boolean }) => {
     const headers = await getAuthHeaders();
     const response = await axios.post('/api/ordenes-pago', input, { headers });
     return response.data;
@@ -71,11 +85,29 @@ export const ordenPagoService = {
     return response.data;
   },
 
-  updateEstado: async (idOrdenPago: number, estado: EstadoOrdenPago) => {
+  updateEstado: async (
+    idOrdenPago: number,
+    estado: EstadoOrdenPago,
+    voucherUrl?: string | null
+  ) => {
+    const headers = await getAuthHeaders();
+    const payload: Record<string, any> = { Estado: estado };
+    if (voucherUrl !== undefined) {
+      payload.Voucher_URL = voucherUrl;
+    }
+    const response = await axios.patch(
+      `/api/ordenes-pago/${idOrdenPago}`,
+      payload,
+      { headers }
+    );
+    return response.data;
+  },
+
+  updateVoucher: async (idOrdenPago: number, voucherUrl: string) => {
     const headers = await getAuthHeaders();
     const response = await axios.patch(
       `/api/ordenes-pago/${idOrdenPago}`,
-      { Estado: estado },
+      { Voucher_URL: voucherUrl },
       { headers }
     );
     return response.data;

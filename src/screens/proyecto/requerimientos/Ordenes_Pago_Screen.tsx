@@ -23,6 +23,10 @@ import {
   Collapse,
   Tooltip,
   Divider,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
 } from '@mui/material';
 import ArrowBackIcon from '@mui/icons-material/ArrowBack';
 import AddIcon from '@mui/icons-material/Add';
@@ -38,16 +42,20 @@ import ReceiptLongIcon from '@mui/icons-material/ReceiptLong';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
 import PaidIcon from '@mui/icons-material/Paid';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import CloudUploadIcon from '@mui/icons-material/CloudUpload';
 import { useRouter } from 'next/navigation';
 
 import PermissionGuard from '@/components/auth/PermissionGuard';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import FotoPreviewDialog from '@/components/shared/FotoPreviewDialog';
 import StatsCard from '@/components/shared/StatsCard';
 import OrdenPagoFormDialog from '@/components/requerimientos/OrdenPagoFormDialog';
 import { useAuth } from '@/context/AuthContext';
 import { useProject } from '@/context/ProjectContext';
 import { ordenPagoService } from '@/services/ordenPagoService';
 import { requerimientoService } from '@/services/requerimientoService';
+import { getUserAssetsDownloadUrl, isImageFile } from '@/lib/storageHelper';
 import {
   ESTADOS_ORDEN_PAGO,
   EstadoOrdenPago,
@@ -120,6 +128,36 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
   const [formOpen, setFormOpen] = useState<boolean>(false);
   const [editingOp, setEditingOp] = useState<OrdenPago | null>(null);
   const [deletingOp, setDeletingOp] = useState<OrdenPago | null>(null);
+
+  // Modal de subida/reemplazo de voucher (obligatorio al pasar a Pagada)
+  const [voucherModal, setVoucherModal] = useState<{
+    open: boolean;
+    op: OrdenPago | null;
+    mode: 'mark_paid' | 'replace_voucher';
+  }>({ open: false, op: null, mode: 'mark_paid' });
+  const [voucherFile, setVoucherFile] = useState<File | null>(null);
+  const [voucherPreviewUrl, setVoucherPreviewUrl] = useState<string | null>(null);
+  const [voucherModalError, setVoucherModalError] = useState<string | null>(null);
+  const [savingVoucher, setSavingVoucher] = useState<boolean>(false);
+
+  // Vista previa del voucher guardado
+  const [previewVoucher, setPreviewVoucher] = useState<{
+    open: boolean;
+    title: string;
+    url: string | null;
+  }>({ open: false, title: '', url: null });
+
+  useEffect(() => {
+    if (!voucherFile) {
+      setVoucherPreviewUrl(null);
+      return;
+    }
+    const objectUrl = URL.createObjectURL(voucherFile);
+    setVoucherPreviewUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [voucherFile]);
 
   useEffect(() => {
     selectProjectById(projectId);
@@ -243,26 +281,71 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
     setExpandedIds((prev) => ({ ...prev, [idOp]: !prev[idOp] }));
   };
 
-  const handleSaveOp = async (input: OrdenPagoFormInput, editingId?: number) => {
+  const handleSaveOp = async (
+    input: OrdenPagoFormInput,
+    editingId?: number,
+    selectedVoucherFile?: File | null
+  ) => {
     setSaving(true);
     try {
-      const result = editingId
-        ? await ordenPagoService.update(editingId, input)
-        : await ordenPagoService.create(input);
+      let result: any;
+      let metradoAlertsCount = 0;
+      let precioAlertsCount = 0;
+
+      if (!editingId && input.Estado === 'Pagada' && selectedVoucherFile) {
+        // Primero crea la OP para obtener el ID real y poder nombrar el voucher Orden_Pago_Recibos_<ID>_<timestamp>.<ext>
+        const created = await ordenPagoService.create({
+          ...input,
+          Estado: 'Por Pagar',
+          Voucher_URL: null,
+          skipExcel: true,
+        });
+        const newOpId = Number(created?.orden?.ID_OrdenPago);
+        metradoAlertsCount = Array.isArray(created?.metradoAlerts)
+          ? created.metradoAlerts.length
+          : 0;
+        precioAlertsCount = Array.isArray(created?.precioAlerts)
+          ? created.precioAlerts.length
+          : 0;
+
+        const uploadedVoucherUrl = await ordenPagoService.uploadVoucher(
+          selectedVoucherFile,
+          newOpId
+        );
+        result = await ordenPagoService.updateEstado(newOpId, 'Pagada', uploadedVoucherUrl);
+      } else if (editingId && selectedVoucherFile) {
+        const uploadedVoucherUrl = await ordenPagoService.uploadVoucher(
+          selectedVoucherFile,
+          editingId
+        );
+        result = await ordenPagoService.update(editingId, {
+          ...input,
+          Voucher_URL: uploadedVoucherUrl,
+        });
+        metradoAlertsCount = Array.isArray(result?.metradoAlerts)
+          ? result.metradoAlerts.length
+          : 0;
+        precioAlertsCount = Array.isArray(result?.precioAlerts)
+          ? result.precioAlerts.length
+          : 0;
+      } else {
+        result = editingId
+          ? await ordenPagoService.update(editingId, input)
+          : await ordenPagoService.create(input);
+        metradoAlertsCount = Array.isArray(result?.metradoAlerts)
+          ? result.metradoAlerts.length
+          : 0;
+        precioAlertsCount = Array.isArray(result?.precioAlerts)
+          ? result.precioAlerts.length
+          : 0;
+      }
 
       // Descarga automáticamente la copia del Excel generado tanto al crear como al editar
       if (result?.fileUrl) {
         window.open(result.fileUrl, '_blank');
       }
 
-      const metradoAlertsCount = Array.isArray(result?.metradoAlerts)
-        ? result.metradoAlerts.length
-        : 0;
-      const precioAlertsCount = Array.isArray(result?.precioAlerts)
-        ? result.precioAlerts.length
-        : 0;
       const hasAlerts = metradoAlertsCount > 0 || precioAlertsCount > 0;
-
       const alertParts: string[] = [];
       if (metradoAlertsCount > 0) {
         alertParts.push(`${metradoAlertsCount} ítem(s) superan metrado`);
@@ -288,8 +371,80 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
     }
   };
 
+  const openVoucherModal = (op: OrdenPago, mode: 'mark_paid' | 'replace_voucher') => {
+    setVoucherFile(null);
+    setVoucherModalError(null);
+    setVoucherModal({ open: true, op, mode });
+  };
+
+  const closeVoucherModal = () => {
+    if (savingVoucher) return;
+    setVoucherModal({ open: false, op: null, mode: 'mark_paid' });
+    setVoucherFile(null);
+    setVoucherModalError(null);
+  };
+
+  const handleConfirmVoucherModal = async () => {
+    const targetOp = voucherModal.op;
+    if (!targetOp?.ID_OrdenPago) return;
+
+    if (voucherModal.mode === 'replace_voucher' && !voucherFile) {
+      setVoucherModalError('Selecciona una nueva imagen para reemplazar el voucher actual.');
+      return;
+    }
+
+    if (
+      voucherModal.mode === 'mark_paid' &&
+      !voucherFile &&
+      !targetOp.Voucher_URL
+    ) {
+      setVoucherModalError(
+        'Para cambiar el estado a Pagada es obligatorio subir la foto del recibo/voucher.'
+      );
+      return;
+    }
+
+    setSavingVoucher(true);
+    setVoucherModalError(null);
+    try {
+      const uploadedUrl = voucherFile
+        ? await ordenPagoService.uploadVoucher(voucherFile, targetOp.ID_OrdenPago)
+        : targetOp.Voucher_URL || null;
+
+      if (voucherModal.mode === 'replace_voucher' && uploadedUrl) {
+        await ordenPagoService.updateVoucher(targetOp.ID_OrdenPago, uploadedUrl);
+        setAlertInfo({
+          severity: 'success',
+          message: `Voucher de OP-${targetOp.ID_OrdenPago} actualizado correctamente.`,
+        });
+      } else {
+        await ordenPagoService.updateEstado(targetOp.ID_OrdenPago, 'Pagada', uploadedUrl);
+        setAlertInfo({
+          severity: 'success',
+          message: `Estado de OP-${targetOp.ID_OrdenPago} actualizado a "Pagada", voucher guardado y Excel regenerado.`,
+        });
+      }
+
+      closeVoucherModal();
+      await fetchAllData();
+    } catch (err: any) {
+      setVoucherModalError(
+        err?.response?.data?.error || err?.message || 'Error guardando el voucher.'
+      );
+    } finally {
+      setSavingVoucher(false);
+    }
+  };
+
   const handleEstadoChange = async (op: OrdenPago, nextEstado: EstadoOrdenPago) => {
     if (!op.ID_OrdenPago || op.Estado === nextEstado) return;
+
+    // Al cambiar a Pagada siempre abre el modal para subir/confirmar la foto del recibo
+    if (nextEstado === 'Pagada') {
+      openVoucherModal(op, 'mark_paid');
+      return;
+    }
+
     setUpdatingStatusId(op.ID_OrdenPago);
     try {
       await ordenPagoService.updateEstado(op.ID_OrdenPago, nextEstado);
@@ -356,7 +511,7 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
         <Box sx={styles.layout.pageHeader}>
           <Box>
             <Typography variant="overline" sx={styles.inline.s159}>
-              REQUERIMIENTOS — {projectName}
+              GESTIÓN DE REQUERIMIENTOS — {projectName}
             </Typography>
             <Typography sx={styles.typography.h1}>Órdenes de Pago</Typography>
           </Box>
@@ -575,6 +730,9 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
                   <TableCell sx={nowrapHeaderCell} align="center">
                     Excel
                   </TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="center">
+                    Voucher
+                  </TableCell>
                   <TableCell sx={nowrapHeaderCell} align="right">
                     Acciones
                   </TableCell>
@@ -676,6 +834,53 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
                             </Typography>
                           )}
                         </TableCell>
+                        <TableCell sx={nowrapCell} align="center">
+                          {op.Voucher_URL ? (
+                            <Stack direction="row" spacing={0.5} justifyContent="center">
+                              <Tooltip title="Ver voucher">
+                                <IconButton
+                                  size="small"
+                                  color="primary"
+                                  onClick={() =>
+                                    setPreviewVoucher({
+                                      open: true,
+                                      title: `Voucher de Pago — OP-${idOp}`,
+                                      url: op.Voucher_URL || null,
+                                    })
+                                  }
+                                >
+                                  <VisibilityIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="Descargar voucher">
+                                <IconButton
+                                  size="small"
+                                  color="success"
+                                  component="a"
+                                  href={getUserAssetsDownloadUrl(op.Voucher_URL)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  download
+                                >
+                                  <DownloadIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                              <Tooltip title="Cambiar foto de voucher">
+                                <IconButton
+                                  size="small"
+                                  color="secondary"
+                                  onClick={() => openVoucherModal(op, 'replace_voucher')}
+                                >
+                                  <CloudUploadIcon fontSize="small" />
+                                </IconButton>
+                              </Tooltip>
+                            </Stack>
+                          ) : (
+                            <Typography variant="caption" color="text.secondary">
+                              —
+                            </Typography>
+                          )}
+                        </TableCell>
                         <TableCell sx={nowrapCell} align="right">
                           <Stack direction="row" spacing={0.5} justifyContent="flex-end">
                             <Tooltip title="Editar OP">
@@ -705,7 +910,7 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
 
                       {/* Detalle desplegable de ítems de la OP */}
                       <TableRow>
-                        <TableCell colSpan={14} sx={{ py: 0, backgroundColor: '#F8FAFC' }}>
+                        <TableCell colSpan={15} sx={{ py: 0, backgroundColor: '#F8FAFC' }}>
                           <Collapse in={isOpen} timeout="auto" unmountOnExit>
                             <Box sx={{ p: 2 }}>
                               {op.Observacion && (
@@ -853,7 +1058,7 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
 
                 {filteredOps.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={14} align="center" sx={styles.inline.s118}>
+                    <TableCell colSpan={15} align="center" sx={styles.inline.s118}>
                       No hay órdenes de pago registradas que coincidan con los filtros actuales.
                     </TableCell>
                   </TableRow>
@@ -877,6 +1082,111 @@ export default function OrdenesPagoScreen({ params }: PageProps) {
             setEditingOp(null);
           }}
           onSave={handleSaveOp}
+        />
+
+        {/* Modal para subir/reemplazar foto de voucher de la OP */}
+        <Dialog open={voucherModal.open} onClose={closeVoucherModal} maxWidth="sm" fullWidth>
+          <DialogTitle sx={{ fontWeight: 700, color: styles.palette.navy }}>
+            {voucherModal.mode === 'replace_voucher'
+              ? `Cambiar voucher — OP-${voucherModal.op?.ID_OrdenPago ?? ''}`
+              : `Marcar como Pagada — OP-${voucherModal.op?.ID_OrdenPago ?? ''}`}
+          </DialogTitle>
+          <DialogContent>
+            {voucherModalError && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {voucherModalError}
+              </Alert>
+            )}
+
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              {voucherModal.mode === 'replace_voucher'
+                ? 'Selecciona una nueva foto (solo imagen) para reemplazar el voucher actual de esta Orden de Pago.'
+                : voucherModal.op?.Voucher_URL
+                ? 'Esta Orden de Pago ya cuenta con un voucher guardado. Puedes conservarlo o subir una nueva foto para reemplazarlo.'
+                : 'Para marcar esta Orden de Pago como Pagada es obligatorio adjuntar la foto del recibo/voucher (solo imágenes).'}
+            </Typography>
+
+            <Stack spacing={2} alignItems="center">
+              {(voucherPreviewUrl || voucherModal.op?.Voucher_URL) && (
+                <Box
+                  component="img"
+                  src={voucherPreviewUrl || voucherModal.op?.Voucher_URL || ''}
+                  alt="Vista previa del voucher"
+                  sx={{
+                    width: '100%',
+                    maxHeight: 280,
+                    objectFit: 'contain',
+                    borderRadius: '10px',
+                    border: '1px solid #CBD5E1',
+                    backgroundColor: '#F8FAFC',
+                  }}
+                />
+              )}
+
+              <Button
+                component="label"
+                variant="outlined"
+                startIcon={<CloudUploadIcon />}
+                disabled={savingVoucher}
+                sx={styles.components.buttonSecondary}
+              >
+                {voucherFile ? 'Seleccionar otra imagen' : 'Subir foto de recibo'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  hidden
+                  onChange={(e) => {
+                    const selected = e.target.files?.[0] || null;
+                    e.target.value = '';
+                    if (!selected) return;
+                    if (!isImageFile(selected)) {
+                      setVoucherModalError(
+                        'El voucher debe ser un archivo de imagen (JPG, PNG, WEBP, etc.).'
+                      );
+                      return;
+                    }
+                    setVoucherModalError(null);
+                    setVoucherFile(selected);
+                  }}
+                />
+              </Button>
+
+              {voucherFile && (
+                <Typography variant="caption" color="success.main">
+                  Imagen seleccionada: <b>{voucherFile.name}</b>
+                </Typography>
+              )}
+            </Stack>
+          </DialogContent>
+          <DialogActions sx={{ px: 3, pb: 2 }}>
+            <Button
+              onClick={closeVoucherModal}
+              disabled={savingVoucher}
+              sx={styles.components.buttonSecondary}
+            >
+              Cancelar
+            </Button>
+            <Button
+              onClick={handleConfirmVoucherModal}
+              disabled={savingVoucher}
+              sx={styles.components.buttonPrimary}
+            >
+              {savingVoucher
+                ? 'Guardando...'
+                : voucherModal.mode === 'replace_voucher'
+                ? 'Guardar Voucher'
+                : 'Confirmar y Marcar Pagada'}
+            </Button>
+          </DialogActions>
+        </Dialog>
+
+        {/* Vista previa de voucher */}
+        <FotoPreviewDialog
+          open={previewVoucher.open}
+          onClose={() => setPreviewVoucher({ open: false, title: '', url: null })}
+          title={previewVoucher.title}
+          fotoUrl={previewVoucher.url}
+          emptyMessage="Esta Orden de Pago no tiene voucher adjunto."
         />
 
         {/* Confirmación de eliminación */}

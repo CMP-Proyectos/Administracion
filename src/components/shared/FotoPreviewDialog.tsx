@@ -9,10 +9,13 @@ import {
   Typography,
   IconButton,
   Box,
-  Button
+  Button,
+  Stack
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import DownloadIcon from '@mui/icons-material/Download';
+import { getUserAssetsDownloadUrl } from '@/lib/storageHelper';
 import { styles } from '@/theme/styles';
 
 interface FotoPreviewDialogProps {
@@ -56,17 +59,31 @@ export default function FotoPreviewDialog({
               alt={title}
               sx={styles.dialogs.photoModalImg}
             />
-            <Button
-              variant="outlined"
-              size="small"
-              startIcon={<OpenInNewIcon />}
-              href={fotoUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              sx={styles.components.buttonRefresh}
-            >
-              Abrir en pestaña nueva
-            </Button>
+            <Stack direction="row" spacing={1.5} flexWrap="wrap" justifyContent="center">
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<OpenInNewIcon />}
+                href={fotoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                sx={styles.components.buttonRefresh}
+              >
+                Abrir en pestaña nueva
+              </Button>
+              <Button
+                variant="outlined"
+                size="small"
+                startIcon={<DownloadIcon />}
+                href={getUserAssetsDownloadUrl(fotoUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                download
+                sx={styles.components.buttonRefresh}
+              >
+                Descargar
+              </Button>
+            </Stack>
           </Box>
         ) : (
           <Typography variant="body2" sx={styles.typography.body}>

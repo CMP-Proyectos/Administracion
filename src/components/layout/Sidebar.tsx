@@ -330,7 +330,7 @@ export default function Sidebar() {
                   <Box sx={styles.inline.s71}>
                     <Box sx={styles.inline.reqSidebarDot} />
                     <Typography sx={styles.inline.s73}>
-                      Requerimientos
+                      Gestión de Requerimientos
                     </Typography>
                   </Box>
                   {reqOpen ? <ExpandLess sx={styles.inline.s74} /> : <ExpandMore sx={styles.inline.s74} />}
@@ -341,7 +341,7 @@ export default function Sidebar() {
                     <Link href={`/proyectos/${activeProjectId}/requerimientos/generar`} style={styles.inline.s49}>
                       <Box sx={styles.inline.fnReqNavItem(isActive, activeProjectId)}>
                         <NoteAddIcon sx={styles.inline.s74} />
-                        <Typography sx={styles.inline.s77}>Generar Requerimiento</Typography>
+                        <Typography sx={styles.inline.s77}>Requerimientos</Typography>
                       </Box>
                     </Link>
                     {hasRole('coordinador_requerimiento', activeProjectId) && (

@@ -84,6 +84,8 @@ export const requerimientoService = {
 
     interface ActiveOpItemSummary {
       opIds: Set<number>;
+      opStates: Set<string>;
+      voucherUrl: string | null;
       cantidadAcumulada: number;
       maxPrecioOp: number | null;
       entries: Array<{
@@ -100,7 +102,7 @@ export const requerimientoService = {
       const { data: opDetalles, error: opDetErr } = await supabase
         .from('Detalle_OrdenPago')
         .select(
-          'ID_DetalleOP, ID_DetalleRequerimiento, ID_OrdenPago, Cantidad, Precio_Unitario, Supera_Metrado, Supera_Precio_Unitario, Alerta_Metrado_Validada, Alerta_Precio_Validada, Orden_Pago!inner(ID_OrdenPago, Estado)'
+          'ID_DetalleOP, ID_DetalleRequerimiento, ID_OrdenPago, Cantidad, Precio_Unitario, Supera_Metrado, Supera_Precio_Unitario, Alerta_Metrado_Validada, Alerta_Precio_Validada, Orden_Pago!inner(ID_OrdenPago, Estado, Voucher_URL)'
         )
         .in('ID_DetalleRequerimiento', detalleIds);
 
@@ -114,14 +116,23 @@ export const requerimientoService = {
           const detOpId = Number(entry.ID_DetalleOP);
           const qty = Number(entry.Cantidad) || 0;
           const precioOp = Number(entry.Precio_Unitario) || 0;
+          const voucherUrl =
+            typeof entry.Orden_Pago?.Voucher_URL === 'string' &&
+            entry.Orden_Pago.Voucher_URL.trim().length > 0
+              ? entry.Orden_Pago.Voucher_URL.trim()
+              : null;
 
           const current: ActiveOpItemSummary = opInfoMap.get(detId) || {
             opIds: new Set<number>(),
+            opStates: new Set<string>(),
+            voucherUrl: null,
             cantidadAcumulada: 0,
             maxPrecioOp: null,
             entries: [],
           };
           if (opId > 0) current.opIds.add(opId);
+          if (estadoOp) current.opStates.add(estadoOp);
+          if (!current.voucherUrl && voucherUrl) current.voucherUrl = voucherUrl;
           current.cantidadAcumulada = Math.round((current.cantidadAcumulada + qty) * 10000) / 10000;
           current.maxPrecioOp =
             current.maxPrecioOp === null ? precioOp : Math.max(current.maxPrecioOp, precioOp);
@@ -172,6 +183,13 @@ export const requerimientoService = {
               ? opInfoMap.get(it.ID_DetalleRequerimiento)
               : undefined;
             const opIds = opInfo ? Array.from(opInfo.opIds).sort((a, b) => a - b) : [];
+            const opEstado: 'Por Pagar' | 'Pagada' | null =
+              !opInfo || opInfo.opStates.size === 0
+                ? null
+                : Array.from(opInfo.opStates).every((st) => st === 'Pagada')
+                ? 'Pagada'
+                : 'Por Pagar';
+            const opVoucherUrl = opInfo ? opInfo.voucherUrl : null;
             const cantidadAcumulada = opInfo ? opInfo.cantidadAcumulada : 0;
             const precioOpMax = opInfo ? opInfo.maxPrecioOp : null;
             const metradoRq = Number(it.Cantidad) || 0;
@@ -202,6 +220,8 @@ export const requerimientoService = {
               Estado_Coordinador: it.Estado_Coordinador || 'Pendiente',
               Comentario_Coordinador: hideComments ? null : it.Comentario_Coordinador ?? null,
               OP_Ids: opIds,
+              OP_Estado: opEstado,
+              OP_Voucher_URL: opVoucherUrl,
               Cantidad_OP_Acumulada: cantidadAcumulada,
               Precio_Unitario_OP: precioOpMax,
               Supera_Metrado: superaMetrado,

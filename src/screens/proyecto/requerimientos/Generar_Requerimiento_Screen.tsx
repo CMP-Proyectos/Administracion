@@ -47,23 +47,28 @@ import AttachMoneyIcon from '@mui/icons-material/AttachMoney';
 import AccountBalanceWalletIcon from '@mui/icons-material/AccountBalanceWallet';
 import VerifiedIcon from '@mui/icons-material/Verified';
 import WarningAmberIcon from '@mui/icons-material/WarningAmber';
+import VisibilityIcon from '@mui/icons-material/Visibility';
+import DownloadIcon from '@mui/icons-material/Download';
 import { useRouter } from 'next/navigation';
 
 import PermissionGuard from '@/components/auth/PermissionGuard';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
+import FotoPreviewDialog from '@/components/shared/FotoPreviewDialog';
 import StatsCard from '@/components/shared/StatsCard';
 import RequerimientoFormDialog from '@/components/requerimientos/RequerimientoFormDialog';
 import { useAuth } from '@/context/AuthContext';
 import { useProject } from '@/context/ProjectContext';
 import { requerimientoService } from '@/services/requerimientoService';
 import { proveedorService } from '@/services/proveedorService';
+import { getUserAssetsDownloadUrl } from '@/lib/storageHelper';
 import {
   CatalogosRequerimiento,
   DetalleRequerimiento,
   ESTADOS_COORDINADOR,
+  ESTADOS_COORDINADOR_AUTOMATICOS,
   ESTADOS_REQUERIMIENTO,
   ESTADOS_REQUERIMIENTO_FORM,
-  ESTADOS_SEGUIMIENTO_ITEMS,
+  ESTADOS_SEGUIMIENTO_COORDINADOR,
   EstadoCoordinador,
   EstadoRequerimiento,
   Requerimiento,
@@ -127,6 +132,21 @@ function getCoordinatorStatusColor(
   }
 }
 
+function getOpEstadoColor(
+  status?: 'Por Pagar' | 'Pagada' | 'Cancelada' | null
+): 'warning' | 'success' | 'error' | 'default' {
+  switch (status) {
+    case 'Pagada':
+      return 'success';
+    case 'Cancelada':
+      return 'error';
+    case 'Por Pagar':
+      return 'warning';
+    default:
+      return 'default';
+  }
+}
+
 export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const router = useRouter();
   const projectId = Number(params.id);
@@ -180,6 +200,11 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   const [approvingRq, setApprovingRq] = useState<Requerimiento | null>(null);
   const [deletingRq, setDeletingRq] = useState<Requerimiento | null>(null);
   const [validatingAlertKey, setValidatingAlertKey] = useState<string | null>(null);
+  const [previewVoucher, setPreviewVoucher] = useState<{
+    open: boolean;
+    title: string;
+    url: string | null;
+  }>({ open: false, title: '', url: null });
 
   // Modal de comentario del coordinador por ítem
   const [commentDialog, setCommentDialog] = useState<CommentDialogState>({
@@ -235,13 +260,14 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     fetchAllData();
   }, [fetchAllData]);
 
-  // Al cambiar a Seguimiento de Ítems, restablece filtros no aplicables
+  // Al cambiar a Seguimiento de Ítems, restablece filtros no aplicables según el rol
   const handleTabChange = (_e: React.SyntheticEvent, nextTab: 'requerimientos' | 'items') => {
     setViewTab(nextTab);
     if (nextTab === 'items') {
       if (
+        isCoordinatorOnly &&
         filterEstadoCoord !== 'ALL' &&
-        !ESTADOS_SEGUIMIENTO_ITEMS.includes(filterEstadoCoord as EstadoCoordinador)
+        !ESTADOS_SEGUIMIENTO_COORDINADOR.includes(filterEstadoCoord as EstadoCoordinador)
       ) {
         setFilterEstadoCoord('ALL');
       }
@@ -417,10 +443,12 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
         const row: FlatItemRow = { rq, item, total, dateFormatted };
         allFlatRows.push(row);
 
-        // En Seguimiento de Ítems solo deben aparecer ítems de requerimientos Aprobados en Pendiente o Tiene OP
+        // Seguimiento de Ítems: siempre de requerimientos Aprobados.
+        // El administrador ve todos los estados; el coordinador solo Pendiente, Coordinado y Tiene OP.
+        const itemEstado = item.Estado_Coordinador || 'Pendiente';
         if (
           rq.Estado_Requerimiento === 'Aprobado' &&
-          ESTADOS_SEGUIMIENTO_ITEMS.includes(item.Estado_Coordinador || 'Pendiente')
+          (!isCoordinatorOnly || ESTADOS_SEGUIMIENTO_COORDINADOR.includes(itemEstado))
         ) {
           seguimientoRows.push(row);
         }
@@ -486,8 +514,14 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     const pendientesCount = seguimientoFlatItems.filter(
       (r) => r.item.Estado_Coordinador === 'Pendiente'
     ).length;
+    const coordinadosCount = seguimientoFlatItems.filter(
+      (r) => r.item.Estado_Coordinador === 'Coordinado'
+    ).length;
     const tieneOpCount = seguimientoFlatItems.filter(
       (r) => r.item.Estado_Coordinador === 'Tiene OP'
+    ).length;
+    const pagadosCount = seguimientoFlatItems.filter(
+      (r) => r.item.Estado_Coordinador === 'Pagado'
     ).length;
 
     return {
@@ -499,7 +533,9 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
       borradoresCount,
       eliminadosCount,
       pendientesCount,
+      coordinadosCount,
       tieneOpCount,
+      pagadosCount,
     };
   }, [
     requerimientos,
@@ -676,6 +712,18 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
     if (!item.ID_DetalleRequerimiento || rq.Estado_Requerimiento !== 'Aprobado') return;
     if (newStatus === item.Estado_Coordinador) return;
 
+    // Regla: 'Tiene OP' y 'Pagado' se actualizan únicamente de forma automática desde Órdenes de Pago
+    if (ESTADOS_COORDINADOR_AUTOMATICOS.includes(newStatus)) {
+      setAlertInfo({
+        severity: 'warning',
+        message:
+          newStatus === 'Tiene OP'
+            ? 'El estado "Tiene OP" no se puede asignar manualmente; cambia automáticamente cuando se genera una Orden de Pago.'
+            : 'El estado "Pagado" no se puede asignar manualmente; cambia automáticamente cuando la Orden de Pago pasa a Pagada.',
+      });
+      return;
+    }
+
     // Regla: cambiar manualmente a Coordinado solo se permite desde Pendiente y siempre obliga a ingresar comentario
     if (newStatus === 'Coordinado') {
       if (item.Estado_Coordinador !== 'Pendiente') {
@@ -778,11 +826,79 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
   };
 
   const coordStatusFilterOptions =
-    viewTab === 'items' ? ESTADOS_SEGUIMIENTO_ITEMS : ESTADOS_COORDINADOR;
+    viewTab === 'items' && isCoordinatorOnly
+      ? ESTADOS_SEGUIMIENTO_COORDINADOR
+      : ESTADOS_COORDINADOR;
 
   const estadoReqFilterOptions = isGeneral
     ? ESTADOS_REQUERIMIENTO
     : ESTADOS_REQUERIMIENTO_FORM;
+
+  const renderOpEstadoCell = (item: DetalleRequerimiento) => {
+    if (!item.OP_Estado) {
+      return (
+        <Typography variant="caption" color="text.secondary">
+          —
+        </Typography>
+      );
+    }
+    return (
+      <Chip
+        size="small"
+        label={item.OP_Estado}
+        color={getOpEstadoColor(item.OP_Estado)}
+        variant={item.OP_Estado === 'Pagada' ? 'filled' : 'outlined'}
+      />
+    );
+  };
+
+  const renderVoucherCell = (rq: Requerimiento, item: DetalleRequerimiento) => {
+    if (!item.OP_Voucher_URL) {
+      return (
+        <Typography variant="caption" color="text.secondary">
+          —
+        </Typography>
+      );
+    }
+
+    const opLabel =
+      (item.OP_Ids || []).length > 0
+        ? (item.OP_Ids || []).map((id) => `OP-${id}`).join(', ')
+        : 'OP';
+
+    return (
+      <Stack direction="row" spacing={0.5} justifyContent="center">
+        <Tooltip title="Ver voucher">
+          <IconButton
+            size="small"
+            color="primary"
+            onClick={() =>
+              setPreviewVoucher({
+                open: true,
+                title: `Voucher de Pago — ${opLabel} (RQ-${rq.Numero_Requerimiento} Ítem #${item.Numero_Item})`,
+                url: item.OP_Voucher_URL || null,
+              })
+            }
+          >
+            <VisibilityIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+        <Tooltip title="Descargar voucher">
+          <IconButton
+            size="small"
+            color="success"
+            component="a"
+            href={getUserAssetsDownloadUrl(item.OP_Voucher_URL)}
+            target="_blank"
+            rel="noopener noreferrer"
+            download
+          >
+            <DownloadIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+    );
+  };
 
   const renderCoordinatorStatusCell = (rq: Requerimiento, item: DetalleRequerimiento) => {
     const isApproved = rq.Estado_Requerimiento === 'Aprobado';
@@ -804,9 +920,11 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
               key={st}
               value={st}
               disabled={
-                st === 'Coordinado' &&
-                currentStatus !== 'Pendiente' &&
-                currentStatus !== 'Coordinado'
+                (st === 'Coordinado' &&
+                  currentStatus !== 'Pendiente' &&
+                  currentStatus !== 'Coordinado') ||
+                (st === 'Tiene OP' && currentStatus !== 'Tiene OP') ||
+                (st === 'Pagado' && currentStatus !== 'Pagado')
               }
             >
               {st}
@@ -895,13 +1013,13 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           <Box>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
               <Typography variant="overline" sx={styles.inline.s159}>
-                REQUERIMIENTOS — {projectName}
+                GESTIÓN DE REQUERIMIENTOS — {projectName}
               </Typography>
               {roleBadgeLabel && (
                 <Chip size="small" label={roleBadgeLabel} color="secondary" variant="outlined" />
               )}
             </Stack>
-            <Typography sx={styles.typography.h1}>Generar Requerimiento</Typography>
+            <Typography sx={styles.typography.h1}>Requerimientos</Typography>
           </Box>
 
           <Stack direction="row" spacing={1.5}>
@@ -1083,8 +1201,16 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           <Grid item xs={12} sm={6} md={3}>
             {isCoordinatorOnly || viewTab === 'items' ? (
               <StatsCard
-                title="Pendiente / Tiene OP"
-                value={`${kpis.pendientesCount} / ${kpis.tieneOpCount}`}
+                title={
+                  isCoordinatorOnly
+                    ? 'Pend. / Coord. / Tiene OP'
+                    : 'Pend. / Tiene OP / Pagado'
+                }
+                value={
+                  isCoordinatorOnly
+                    ? `${kpis.pendientesCount} / ${kpis.coordinadosCount} / ${kpis.tieneOpCount}`
+                    : `${kpis.pendientesCount} / ${kpis.tieneOpCount} / ${kpis.pagadosCount}`
+                }
                 icon={<VerifiedIcon sx={{ color: '#EA580C' }} />}
               />
             ) : (
@@ -1176,7 +1302,9 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                 onChange={(e) => setFilterEstadoCoord(e.target.value)}
               >
                 <MenuItem value="ALL">
-                  {viewTab === 'items' ? 'Pendiente y Tiene OP' : 'Todos'}
+                  {viewTab === 'items' && isCoordinatorOnly
+                    ? 'Pendiente, Coordinado y Tiene OP'
+                    : 'Todos'}
                 </MenuItem>
                 {coordStatusFilterOptions.map((st) => (
                   <MenuItem key={st} value={st}>
@@ -1532,6 +1660,10 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Banco</TableCell>
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Cuenta</TableCell>
                                       <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>OP</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }}>Estado OP</TableCell>
+                                      <TableCell sx={{ fontWeight: 700, whiteSpace: 'nowrap' }} align="center">
+                                        Voucher
+                                      </TableCell>
                                     </TableRow>
                                   </TableHead>
                                   <TableBody>
@@ -1629,6 +1761,12 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                                               ? (it.OP_Ids || []).map((id) => `OP-${id}`).join(', ')
                                               : '—'}
                                           </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                            {renderOpEstadoCell(it)}
+                                          </TableCell>
+                                          <TableCell sx={{ whiteSpace: 'nowrap' }} align="center">
+                                            {renderVoucherCell(rq, it)}
+                                          </TableCell>
                                         </TableRow>
                                       );
                                     })}
@@ -1654,12 +1792,12 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
             </Table>
           </TableContainer>
         ) : (
-          /* Vista Seguimiento de Ítems: exclusivamente Pendiente y Tiene OP, con Fecha al inicio */
+          /* Vista Seguimiento de Ítems: Admin ve todos los estados; Coordinador solo Pendiente, Coordinado y Tiene OP */
           <TableContainer
             component={Paper}
             sx={{ ...styles.components.tableContainer, overflowX: 'auto' }}
           >
-            <Table size="small" sx={{ minWidth: canSeeCoordinatorComments ? 1820 : 1650 }}>
+            <Table size="small" sx={{ minWidth: canSeeCoordinatorComments ? 2020 : 1850 }}>
               <TableHead>
                 <TableRow>
                   <TableCell sx={nowrapHeaderCell}>Fecha</TableCell>
@@ -1670,6 +1808,7 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     <TableCell sx={nowrapHeaderCell}>Comentario</TableCell>
                   )}
                   <TableCell sx={nowrapHeaderCell}>OP</TableCell>
+                  <TableCell sx={nowrapHeaderCell}>Estado OP</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Especialidad</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Naturaleza</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Descripción</TableCell>
@@ -1689,6 +1828,9 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                   <TableCell sx={nowrapHeaderCell}>Banco</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Cuenta</TableCell>
                   <TableCell sx={nowrapHeaderCell}>Solicitante</TableCell>
+                  <TableCell sx={nowrapHeaderCell} align="center">
+                    Voucher
+                  </TableCell>
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -1721,6 +1863,9 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                       {(row.item.OP_Ids || []).length > 0
                         ? (row.item.OP_Ids || []).map((id) => `OP-${id}`).join(', ')
                         : '—'}
+                    </TableCell>
+                    <TableCell sx={nowrapCell}>
+                      {renderOpEstadoCell(row.item)}
                     </TableCell>
                     <TableCell sx={nowrapCell}>
                       {row.item.Especialidad?.Nombre || '-'}
@@ -1795,17 +1940,22 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
                     <TableCell sx={nowrapCell}>{row.item.Proveedor?.Banco || '-'}</TableCell>
                     <TableCell sx={nowrapCell}>{row.item.Proveedor?.Cuenta || '-'}</TableCell>
                     <TableCell sx={nowrapCell}>{row.rq.Solicitante || '-'}</TableCell>
+                    <TableCell sx={nowrapCell} align="center">
+                      {renderVoucherCell(row.rq, row.item)}
+                    </TableCell>
                   </TableRow>
                 ))}
 
                 {seguimientoFlatItems.length === 0 && (
                   <TableRow>
                     <TableCell
-                      colSpan={canSeeCoordinatorComments ? 19 : 18}
+                      colSpan={canSeeCoordinatorComments ? 21 : 20}
                       align="center"
                       sx={styles.inline.s118}
                     >
-                      No hay ítems en estado Pendiente o Tiene OP que coincidan con los filtros seleccionados.
+                      {isCoordinatorOnly
+                        ? 'No hay ítems en estado Pendiente, Coordinado o Tiene OP que coincidan con los filtros seleccionados.'
+                        : 'No hay ítems de requerimientos aprobados que coincidan con los filtros seleccionados.'}
                     </TableCell>
                   </TableRow>
                 )}
@@ -1909,6 +2059,15 @@ export default function GenerarRequerimientoScreen({ params }: PageProps) {
           confirmVariant="primary"
           onConfirm={handleConfirmApprove}
           onCancel={() => setApprovingRq(null)}
+        />
+
+        {/* Vista previa y descarga de voucher de OP */}
+        <FotoPreviewDialog
+          open={previewVoucher.open}
+          onClose={() => setPreviewVoucher({ open: false, title: '', url: null })}
+          title={previewVoucher.title}
+          fotoUrl={previewVoucher.url}
+          emptyMessage="La Orden de Pago asociada no tiene voucher adjunto."
         />
 
         {/* Confirmación de eliminación */}

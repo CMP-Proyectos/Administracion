@@ -34,10 +34,23 @@ export const ESTADOS_COORDINADOR: EstadoCoordinador[] = [
   'Pagado',
 ];
 
-// Estados permitidos exclusivamente en la pestaña Seguimiento de Ítems
+// Estados permitidos para el Coordinador en Seguimiento de Ítems
 export const ESTADOS_SEGUIMIENTO_ITEMS: EstadoCoordinador[] = [
   'Pendiente',
+  'Coordinado',
   'Tiene OP',
+];
+
+export const ESTADOS_SEGUIMIENTO_COORDINADOR: EstadoCoordinador[] = [
+  'Pendiente',
+  'Coordinado',
+  'Tiene OP',
+];
+
+// Estados que solo pueden actualizarse automáticamente desde Órdenes de Pago
+export const ESTADOS_COORDINADOR_AUTOMATICOS: EstadoCoordinador[] = [
+  'Tiene OP',
+  'Pagado',
 ];
 
 export interface CatalogoEspecialidad {
@@ -78,6 +91,8 @@ export interface DetalleRequerimiento {
   Comentario_Coordinador?: string | null;
   // Trazabilidad acumulada desde Órdenes de Pago activas (no canceladas)
   OP_Ids?: number[];
+  OP_Estado?: 'Por Pagar' | 'Pagada' | 'Cancelada' | null;
+  OP_Voucher_URL?: string | null;
   Cantidad_OP_Acumulada?: number;
   Precio_Unitario_OP?: number | null;
   Supera_Metrado?: boolean;

@@ -36,6 +36,18 @@ export async function POST(request: Request) {
     const prioridad: PrioridadOrdenPago = body.Prioridad || 'Programable';
     const estado: EstadoOrdenPago = body.Estado || 'Por Pagar';
     const observacion = typeof body.Observacion === 'string' ? body.Observacion.trim() : null;
+    const voucherUrl =
+      typeof body.Voucher_URL === 'string' && body.Voucher_URL.trim()
+        ? body.Voucher_URL.trim()
+        : null;
+    const skipExcel = Boolean(body.skipExcel);
+
+    if (estado === 'Pagada' && !voucherUrl) {
+      return NextResponse.json(
+        { error: 'Para registrar una Orden de Pago como Pagada es obligatorio subir la foto del recibo/voucher.' },
+        { status: 400 }
+      );
+    }
 
     const prepared = await prepararDatosOrdenPago(
       supabase,
@@ -59,6 +71,7 @@ export async function POST(request: Request) {
       Frente: null,
       Localidad: null,
       Observacion: observacion || null,
+      Voucher_URL: voucherUrl,
     };
 
     const { data: newOrden, error: insertError } = await supabase
@@ -88,18 +101,20 @@ export async function POST(request: Request) {
       prepared.items.map((it) => it.ID_DetalleRequerimiento)
     );
 
-    const fileUrl = await generarYSubirExcelOrdenPago(
-      supabase,
-      idOrdenPago,
-      {
-        Fecha_Solicitud: newOrden.Fecha_Solicitud,
-        Moneda: prepared.moneda,
-        Prioridad: prioridad,
-        Estado: estado,
-        Observacion: observacion,
-      },
-      prepared
-    );
+    const fileUrl = skipExcel
+      ? null
+      : await generarYSubirExcelOrdenPago(
+          supabase,
+          idOrdenPago,
+          {
+            Fecha_Solicitud: newOrden.Fecha_Solicitud,
+            Moneda: prepared.moneda,
+            Prioridad: prioridad,
+            Estado: estado,
+            Observacion: observacion,
+          },
+          prepared
+        );
 
     return NextResponse.json({
       success: true,

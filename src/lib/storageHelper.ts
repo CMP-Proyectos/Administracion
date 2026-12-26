@@ -27,6 +27,25 @@ export function getFileExtension(fileName: string, defaultExt = 'jpg'): string {
   return parts.length > 1 ? parts.pop() || defaultExt : defaultExt;
 }
 
+const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif']);
+
+// Verifica que el archivo seleccionado sea una imagen válida por tipo MIME o extensión
+export function isImageFile(file: File): boolean {
+  if (file.type && file.type.startsWith('image/')) {
+    return true;
+  }
+  const ext = getFileExtension(file.name, '').toLowerCase();
+  return IMAGE_EXTENSIONS.has(ext);
+}
+
+// Agrega el parámetro download a URLs públicas de Supabase Storage para forzar descarga directa
+export function getUserAssetsDownloadUrl(fileUrl: string | null | undefined): string {
+  if (!fileUrl) return '';
+  if (fileUrl.includes('download=')) return fileUrl;
+  const separator = fileUrl.includes('?') ? '&' : '?';
+  return `${fileUrl}${separator}download=`;
+}
+
 export async function uploadToUserAssets(
   filePath: string,
   fileBody: File | Buffer | Blob,
